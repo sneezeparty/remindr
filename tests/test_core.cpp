@@ -175,19 +175,50 @@ private Q_SLOTS:
         const QString a = s.add(QStringLiteral("Write \"report\""), t0());
         const QString b = s.add(QStringLiteral("B"), t0().addSecs(5));
         s.setPinned(a, true);
+        s.setColor(a, QStringLiteral("teal"));
         s.complete(b, t0().addSecs(100));
 
         const QJsonObject root = QJsonDocument::fromJson(s.toJson()).object();
         QCOMPARE(root.value(QStringLiteral("version")).toInt(), 1);
         const QJsonObject first = root.value(QStringLiteral("tasks")).toArray().at(0).toObject();
-        for (const char *key : {"id", "text", "createdAt", "completedAt", "removedAt", "pinned", "status"})
+        for (const char *key : {"id", "text", "createdAt", "completedAt", "removedAt", "pinned", "color", "status"})
             QVERIFY2(first.contains(QLatin1String(key)), key);
         QCOMPARE(first.value(QStringLiteral("createdAt")).toString(), QStringLiteral("2026-12-01T09:00:00.000Z"));
         QVERIFY(first.value(QStringLiteral("completedAt")).isNull());
+        QCOMPARE(first.value(QStringLiteral("color")).toString(), QStringLiteral("teal"));
+        QVERIFY(root.value(QStringLiteral("tasks")).toArray().at(1).toObject().value(QStringLiteral("color")).isNull());
 
         TaskStore s2;
         QVERIFY(s2.fromJson(s.toJson()));
         QCOMPARE(s2.all(), s.all());
+    }
+
+    void colors()
+    {
+        QCOMPARE(taskColorKeys().size(), 8);
+        TaskStore s;
+        const QString a = s.add(QStringLiteral("A"), t0());
+        QSignalSpy spy(&s, &TaskStore::changed);
+        QVERIFY(s.setColor(a, QStringLiteral("blue")));
+        QVERIFY(!s.setColor(a, QStringLiteral("blue")));       // no change, no signal
+        QVERIFY(!s.setColor(a, QStringLiteral("chartreuse"))); // not one of the 8
+        QVERIFY(!s.setColor(QStringLiteral("nope"), QStringLiteral("red")));
+        QCOMPARE(s.find(a)->color, QStringLiteral("blue"));
+        QCOMPARE(spy.count(), 1);
+        s.complete(a, t0().addSecs(10));
+        QVERIFY(s.undo());
+        QCOMPARE(s.find(a)->color, QStringLiteral("blue")); // undo keeps the color
+        QVERIFY(s.setColor(a, QString()));
+        QVERIFY(s.find(a)->color.isEmpty());
+
+        // Files from before colors existed, and unknown names, load as "no color".
+        TaskStore old;
+        QVERIFY(old.fromJson(R"([{"id":"1","text":"x","createdAt":"2026-12-01T09:00:00.000Z","status":"open"},
+                                 {"id":"2","text":"y","createdAt":"2026-12-01T09:00:00.000Z","color":"mauve"},
+                                 {"id":"3","text":"z","createdAt":"2026-12-01T09:00:00.000Z","color":"pink"}])"));
+        QVERIFY(old.find(QStringLiteral("1"))->color.isEmpty());
+        QVERIFY(old.find(QStringLiteral("2"))->color.isEmpty());
+        QCOMPARE(old.find(QStringLiteral("3"))->color, QStringLiteral("pink"));
     }
 
     void saveKeepsBackupAndRecovers()

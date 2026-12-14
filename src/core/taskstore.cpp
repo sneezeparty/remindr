@@ -154,6 +154,25 @@ bool TaskStore::setPinned(const QString &id, bool pinned)
     return true;
 }
 
+const QStringList &taskColorKeys()
+{
+    static const QStringList keys = {
+        QStringLiteral("red"),  QStringLiteral("orange"), QStringLiteral("yellow"), QStringLiteral("green"),
+        QStringLiteral("teal"), QStringLiteral("blue"),   QStringLiteral("purple"), QStringLiteral("pink"),
+    };
+    return keys;
+}
+
+bool TaskStore::setColor(const QString &id, const QString &color)
+{
+    const int i = indexOf(id);
+    if (i < 0 || m_tasks[i].color == color || (!color.isEmpty() && !taskColorKeys().contains(color)))
+        return false;
+    m_tasks[i].color = color;
+    Q_EMIT changed();
+    return true;
+}
+
 bool TaskStore::togglePinned(const QString &id)
 {
     const int i = indexOf(id);
@@ -238,6 +257,7 @@ QByteArray TaskStore::toJson() const
         o[QStringLiteral("completedAt")] = dateToJson(t.completedAt);
         o[QStringLiteral("removedAt")] = dateToJson(t.removedAt);
         o[QStringLiteral("pinned")] = t.pinned;
+        o[QStringLiteral("color")] = t.color.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(t.color);
         o[QStringLiteral("status")] = statusToString(t.status);
         arr.append(o);
     }
@@ -272,6 +292,9 @@ bool TaskStore::fromJson(const QByteArray &json, QString *error)
         t.completedAt = dateFromJson(o.value(QStringLiteral("completedAt")));
         t.removedAt = dateFromJson(o.value(QStringLiteral("removedAt")));
         t.pinned = o.value(QStringLiteral("pinned")).toBool();
+        t.color = o.value(QStringLiteral("color")).toString();
+        if (!taskColorKeys().contains(t.color))
+            t.color.clear(); // missing (older files) or unknown: no color
         if (o.contains(QStringLiteral("status")))
             t.status = statusFromString(o.value(QStringLiteral("status")).toString());
         else

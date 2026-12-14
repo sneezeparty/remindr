@@ -6,6 +6,7 @@
 #include <QList>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 
 namespace Remindr {
 
@@ -18,6 +19,7 @@ struct Task {
     QDateTime completedAt; // UTC, invalid unless status == Completed
     QDateTime removedAt;   // UTC, invalid unless status == Removed
     bool pinned = false;
+    QString color;         // one of taskColorKeys(), or empty for none
     TaskStatus status = TaskStatus::Open;
 
     bool isOpen() const { return status == TaskStatus::Open; }
@@ -38,6 +40,9 @@ QString ageLabel(const QDateTime &createdAt, const QDateTime &now, AgeDisplay mo
 int ageInDays(const QDateTime &createdAt, const QDateTime &now);
 bool isStale(const QDateTime &createdAt, const QDateTime &now);
 constexpr int StaleAfterDays = 3;
+
+// The 8 colors a task can be tagged with, in swatch order. Stored by name so the UI can pick shades per theme.
+const QStringList &taskColorKeys();
 
 QString statusToString(TaskStatus s);
 TaskStatus statusFromString(const QString &s);
@@ -61,6 +66,7 @@ public:
     bool edit(const QString &id, const QString &text);
     bool setPinned(const QString &id, bool pinned);
     bool togglePinned(const QString &id);
+    bool setColor(const QString &id, const QString &color); // empty clears; unknown names are rejected
     bool canUndo() const { return !m_undo.isEmpty(); }
     const UndoEntry *lastUndo() const { return m_undo.isEmpty() ? nullptr : &m_undo.last(); }
     bool undo(); // reverts the most recent complete/remove

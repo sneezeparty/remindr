@@ -8,8 +8,10 @@
 #include <QAbstractButton>
 #include <QApplication>
 #include <QCheckBox>
+#include <QContextMenuEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QStackedWidget>
@@ -54,11 +56,19 @@ class TestUi : public QObject
             out << r->findChildren<QLabel *>().first()->text();
         return out;
     }
-    void shot(const QString &name)
+    TaskRow *rowById(const QString &id)
+    {
+        for (auto *r : rows())
+            if (r->taskId() == id && r->isVisible())
+                return r;
+        return nullptr;
+    }
+
+    void shot(const QString &name, QWidget *w = nullptr)
     {
         const QString dir = qEnvironmentVariable("REMINDR_SHOTS");
         if (!dir.isEmpty())
-            win()->grab().save(dir + QLatin1Char('/') + name);
+            (w ? w : win())->grab().save(dir + QLatin1Char('/') + name);
     }
 
 private Q_SLOTS:
@@ -171,6 +181,43 @@ private Q_SLOTS:
         QEvent leave(QEvent::Leave);
         QCoreApplication::sendEvent(row, &leave);
         QCOMPARE(stack->currentIndex(), 0);
+    }
+
+    void colorFromRightClickMenu()
+    {
+        QTRY_VERIFY(!rows().isEmpty());
+        TaskRow *row = rows().first();
+        const QString id = row->taskId();
+
+        // A real right-click opens a menu with the 8 swatches.
+        QContextMenuEvent ev(QContextMenuEvent::Mouse, QPoint(20, 5), row->mapToGlobal(QPoint(20, 5)));
+        QApplication::sendEvent(row, &ev);
+        QMenu *menu = nullptr;
+        QTRY_VERIFY((menu = qobject_cast<QMenu *>(QApplication::activePopupWidget())));
+        int swatches = 0;
+        for (auto *b : menu->findChildren<QToolButton *>())
+            swatches += b->objectName().startsWith(QStringLiteral("swatch-"));
+        QCOMPARE(swatches, 8);
+        auto *blue = menu->findChild<QToolButton *>(QStringLiteral("swatch-blue"));
+        QVERIFY(blue);
+        shot(QStringLiteral("color-menu.png"), menu);
+        blue->click();
+        QTRY_VERIFY(!QApplication::activePopupWidget());
+        QTRY_COMPARE(m_app->store()->find(id)->color, QStringLiteral("blue"));
+
+        // "No Color" clears it again.
+        TaskRow *again = nullptr;
+        QTRY_VERIFY((again = rowById(id)));
+        QMenu *m2 = again->createContextMenu();
+        auto *none = m2->findChild<QAction *>(QStringLiteral("swatch-none"));
+        QVERIFY(none && none->isEnabled());
+        none->trigger();
+        QTRY_VERIFY(m_app->store()->find(id)->color.isEmpty());
+        QTRY_VERIFY(rowById(id));
+
+        m_app->store()->setColor(id, QStringLiteral("green"));
+        QTRY_VERIFY(rowById(id));
+        shot(QStringLiteral("colored.png"));
     }
 
     void settingsWithoutKWinHidesChosenApps()

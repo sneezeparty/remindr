@@ -27,6 +27,7 @@ To update, download the new release and install it the same way. To remove it: `
 | **Complete / Remove** | Checkbox completes; the X (on hover) removes. An Undo bar appears for a few seconds; **Ctrl+Z** also undoes (repeatedly, newest first). |
 | **Edit** | Double-click the task text or click the pencil. **Enter** saves, **Esc** cancels. |
 | **Pin** | The pin keeps a task at the top. Pinned tasks always stay above unpinned ones. |
+| **Color** | Right-click a task and pick one of 8 colors (red, orange, yellow, green, teal, blue, purple, pink). The task gets a tint and a stripe on its left. **No Color** removes it. The same menu also has Edit, Pin and Remove. Colors show only in the window, not in the saved files. |
 | **Sort** | Settings → General → oldest first (default) or newest first. Applies within the pinned and unpinned groups. |
 | **Task age** | `3d` (default), the date and time added, or both. After **3 days** the label turns orange. |
 | **Appearance** | System, Light or Dark. *System* follows your KDE color scheme (or the freedesktop `color-scheme` portal setting on other desktops) and updates live. |
@@ -181,6 +182,7 @@ Markdown looks like:
       "completedAt": null,
       "removedAt": null,
       "pinned": false,
+      "color": "blue",
       "status": "open"
     }
   ]
@@ -195,6 +197,7 @@ Markdown looks like:
 | `completedAt` | string \| null | Set when `status` is `completed`. |
 | `removedAt` | string \| null | Set when `status` is `removed`. |
 | `pinned` | bool | |
+| `color` | string \| null | One of `red`, `orange`, `yellow`, `green`, `teal`, `blue`, `purple`, `pink`, or `null` for none. Missing or unknown values load as none. |
 | `status` | `"open"` \| `"completed"` \| `"removed"` | If missing, it's derived from the timestamps. |
 
 The loader also accepts a bare array of task objects. Completed and removed tasks are kept as history. Before each save, the previous file is copied to `tasks.json.bak`; if `tasks.json` is unreadable, Remindr loads the backup.

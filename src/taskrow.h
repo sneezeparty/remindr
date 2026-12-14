@@ -6,6 +6,7 @@
 #include <QFrame>
 
 class QCheckBox;
+class QMenu;
 class QLabel;
 class QLineEdit;
 class QStackedWidget;
@@ -22,12 +23,15 @@ public:
     void updateAge(const QDateTime &now, AgeDisplay mode);
     void startEdit();
     bool isEditing() const;
+    // The right-click menu: a row of color swatches, then Edit / Pin / Remove. Public for tests.
+    QMenu *createContextMenu();
 
 Q_SIGNALS:
     void completeRequested(const QString &id);
     void removeRequested(const QString &id);
     void pinToggleRequested(const QString &id);
     void editCommitted(const QString &id, const QString &text);
+    void colorRequested(const QString &id, const QString &color); // empty = no color
 
 protected:
     void enterEvent(QEnterEvent *e) override;
@@ -35,6 +39,7 @@ protected:
     bool eventFilter(QObject *o, QEvent *e) override;
     void paintEvent(QPaintEvent *e) override;
     void changeEvent(QEvent *e) override;
+    void contextMenuEvent(QContextMenuEvent *e) override;
 
 private:
     void finishEdit(bool save);

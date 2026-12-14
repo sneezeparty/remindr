@@ -196,6 +196,7 @@ void MainWindow::rebuild()
         connect(row, &TaskRow::removeRequested, m_app, &App::removeTask);
         connect(row, &TaskRow::pinToggleRequested, m_app->store(), &TaskStore::togglePinned);
         connect(row, &TaskRow::editCommitted, m_app->store(), &TaskStore::edit);
+        connect(row, &TaskRow::colorRequested, m_app->store(), &TaskStore::setColor);
         m_listLayout->insertWidget(index++, row);
     }
     m_empty->setVisible(tasks.isEmpty());

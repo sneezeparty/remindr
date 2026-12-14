@@ -2,6 +2,8 @@
 #include "theme.h"
 
 #include <QApplication>
+#include <QCoreApplication>
+#include <QHash>
 #include <QPalette>
 #include <QStyleHints>
 
@@ -91,6 +93,38 @@ void apply(Appearance a)
 bool isDark()
 {
     return QApplication::palette().color(QPalette::Window).lightness() < 128;
+}
+
+QColor taskColor(const QString &key)
+{
+    // Breeze-family hues; slightly deeper on light backgrounds so the stripe and swatch stay visible.
+    struct Shade { const char *key; QRgb light; QRgb dark; };
+    static const Shade shades[] = {
+        {"red", 0xd83b4b, 0xed5565},    {"orange", 0xe06c00, 0xf67400}, {"yellow", 0xd4a017, 0xfdbc4b},
+        {"green", 0x23a356, 0x2ecc71},  {"teal", 0x16a08a, 0x1abc9c},   {"blue", 0x2980b9, 0x3daee9},
+        {"purple", 0x8e44ad, 0xa66dd4}, {"pink", 0xd63384, 0xf06eaa},
+    };
+    for (const Shade &s : shades) {
+        if (key == QLatin1String(s.key))
+            return QColor::fromRgb(isDark() ? s.dark : s.light);
+    }
+    return {};
+}
+
+QString taskColorName(const QString &key)
+{
+    static const QHash<QString, const char *> names = {
+        {QStringLiteral("red"), QT_TRANSLATE_NOOP("Remindr::Theme", "Red")},
+        {QStringLiteral("orange"), QT_TRANSLATE_NOOP("Remindr::Theme", "Orange")},
+        {QStringLiteral("yellow"), QT_TRANSLATE_NOOP("Remindr::Theme", "Yellow")},
+        {QStringLiteral("green"), QT_TRANSLATE_NOOP("Remindr::Theme", "Green")},
+        {QStringLiteral("teal"), QT_TRANSLATE_NOOP("Remindr::Theme", "Teal")},
+        {QStringLiteral("blue"), QT_TRANSLATE_NOOP("Remindr::Theme", "Blue")},
+        {QStringLiteral("purple"), QT_TRANSLATE_NOOP("Remindr::Theme", "Purple")},
+        {QStringLiteral("pink"), QT_TRANSLATE_NOOP("Remindr::Theme", "Pink")},
+    };
+    const char *n = names.value(key);
+    return n ? QCoreApplication::translate("Remindr::Theme", n) : QString();
 }
 
 QColor staleColor()

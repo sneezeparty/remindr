@@ -3,6 +3,9 @@
 #include "theme.h"
 
 #include <QCheckBox>
+#include <QContextMenuEvent>
+#include <QMenu>
+#include <QWidgetAction>
 #include <QEnterEvent>
 #include <QHBoxLayout>
 #include <QKeyEvent>
@@ -27,6 +30,26 @@ static QToolButton *iconButton(const QString &tooltip, QWidget *parent)
     sp.setRetainSizeWhenHidden(true); // hover-only buttons must not reflow the text
     b->setSizePolicy(sp);
     return b;
+}
+
+// A filled circle; the current color gets a ring around it.
+static QIcon swatchIcon(const QColor &color, bool current, const QColor &ring, qreal dpr)
+{
+    const int size = 20;
+    QPixmap pm(QSize(size, size) * dpr);
+    pm.setDevicePixelRatio(dpr);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing);
+    if (current) {
+        p.setPen(QPen(ring, 2));
+        p.setBrush(Qt::NoBrush);
+        p.drawEllipse(QRectF(1, 1, size - 2, size - 2));
+    }
+    p.setPen(Qt::NoPen);
+    p.setBrush(color);
+    p.drawEllipse(QRectF(4, 4, size - 8, size - 8));
+    return QIcon(pm);
 }
 
 TaskRow::TaskRow(const Task &task, QWidget *parent)
@@ -118,6 +141,72 @@ TaskRow::TaskRow(const Task &task, QWidget *parent)
     updateButtons();
 }
 
+QMenu *TaskRow::createContextMenu()
+{
+    auto *menu = new QMenu(this);
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+
+    // Emit after the menu has closed: the change rebuilds the list, which deletes this row.
+    auto request = [this, menu](const QString &color) {
+        menu->close();
+        QTimer::singleShot(0, this, [this, color] {
+            Q_EMIT colorRequested(m_task.id, color);
+        });
+    };
+
+    auto *swatches = new QWidget(menu);
+    auto *sl = new QHBoxLayout(swatches);
+    sl->setContentsMargins(8, 4, 8, 4);
+    sl->setSpacing(2);
+    const QColor ring = palette().color(QPalette::Text);
+    for (const QString &key : taskColorKeys()) {
+        auto *b = new QToolButton(swatches);
+        b->setObjectName(QStringLiteral("swatch-") + key);
+        b->setAutoRaise(true);
+        b->setIconSize(QSize(20, 20));
+        b->setIcon(swatchIcon(Theme::taskColor(key), key == m_task.color, ring, devicePixelRatioF()));
+        const QString name = Theme::taskColorName(key);
+        b->setToolTip(name);
+        b->setAccessibleName(key == m_task.color ? tr("%1 (current color)").arg(name) : name);
+        b->setFocusPolicy(Qt::StrongFocus);
+        connect(b, &QToolButton::clicked, this, [request, key] {
+            request(key);
+        });
+        sl->addWidget(b);
+    }
+    auto *swatchAction = new QWidgetAction(menu);
+    swatchAction->setDefaultWidget(swatches);
+    menu->addSection(tr("Color"));
+    menu->addAction(swatchAction);
+    QAction *none = menu->addAction(QIcon::fromTheme(QStringLiteral("edit-clear")), tr("No Color"), this, [request] {
+        request(QString());
+    });
+    none->setObjectName(QStringLiteral("swatch-none"));
+    none->setEnabled(!m_task.color.isEmpty());
+
+    menu->addSeparator();
+    menu->addAction(m_editBtn->icon(), tr("Edit"), this, &TaskRow::startEdit);
+    menu->addAction(m_pinBtn->icon(), m_task.pinned ? tr("Unpin") : tr("Pin to Top"), this, [this] {
+        QTimer::singleShot(0, this, [this] {
+            Q_EMIT pinToggleRequested(m_task.id);
+        });
+    });
+    menu->addAction(m_removeBtn->icon(), tr("Remove"), this, [this] {
+        QTimer::singleShot(0, this, [this] {
+            Q_EMIT removeRequested(m_task.id);
+        });
+    });
+    return menu;
+}
+
+void TaskRow::contextMenuEvent(QContextMenuEvent *e)
+{
+    if (isEditing())
+        return; // the line edit has its own menu
+    createContextMenu()->popup(e->globalPos());
+    e->accept();
+}
+
 void TaskRow::updateIcons()
 {
     m_editBtn->setIcon(QIcon::fromTheme(QStringLiteral("document-edit"), QIcon::fromTheme(QStringLiteral("edit-rename"))));
@@ -174,14 +263,23 @@ void TaskRow::leaveEvent(QEvent *e)
 
 void TaskRow::paintEvent(QPaintEvent *e)
 {
-    if (m_hover || m_task.pinned) {
+    const QColor tag = Theme::taskColor(m_task.color);
+    if (m_hover || m_task.pinned || tag.isValid()) {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
-        QColor c = palette().color(QPalette::Highlight);
-        c.setAlphaF(m_hover ? 0.14 : 0.07);
         p.setPen(Qt::NoPen);
+        // Colored tasks get a tint of their color plus a stripe on the left; others the usual highlight.
+        QColor c = tag.isValid() ? tag : palette().color(QPalette::Highlight);
+        if (tag.isValid())
+            c.setAlphaF((Theme::isDark() ? 0.16 : 0.13) + (m_hover ? 0.08 : 0.0));
+        else
+            c.setAlphaF(m_hover ? 0.14 : 0.07);
         p.setBrush(c);
         p.drawRoundedRect(rect().adjusted(0, 0, -1, -1), 6, 6);
+        if (tag.isValid()) {
+            p.setBrush(tag);
+            p.drawRoundedRect(QRectF(1.5, 4, 3, height() - 8), 1.5, 1.5);
+        }
     }
     QFrame::paintEvent(e);
 }
