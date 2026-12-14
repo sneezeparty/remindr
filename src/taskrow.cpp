@@ -8,6 +8,7 @@
 #include <QWidgetAction>
 #include <QEnterEvent>
 #include <QHBoxLayout>
+#include <QVBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
@@ -74,9 +75,15 @@ TaskRow::TaskRow(const Task &task, QWidget *parent)
             Q_EMIT completeRequested(m_task.id);
         });
     });
-    lay->addWidget(m_check, 0, Qt::AlignTop);
+    // The checkbox sits in a holder whose top margin lines it up with the first text line (see updateAlignment).
+    m_checkHolder = new QWidget(this);
+    auto *cl = new QVBoxLayout(m_checkHolder);
+    cl->setContentsMargins(0, 0, 0, 0);
+    cl->addWidget(m_check);
+    lay->addWidget(m_checkHolder, 0, Qt::AlignTop);
 
     m_text = new QLabel(this);
+    m_text->setObjectName(QStringLiteral("TaskText"));
     m_text->setTextFormat(Qt::PlainText);
     m_text->setText(task.text);
     m_text->setWordWrap(true);
@@ -108,6 +115,7 @@ TaskRow::TaskRow(const Task &task, QWidget *parent)
     m_pinMark->setToolTip(tr("Pinned"));
     il->addWidget(m_pinMark, 0, Qt::AlignVCenter);
     m_age = new QLabel(info);
+    m_age->setObjectName(QStringLiteral("TaskAge"));
     m_age->setTextFormat(Qt::PlainText);
     QFont small = m_age->font();
     small.setPointSizeF(small.pointSizeF() * 0.85);
@@ -130,6 +138,7 @@ TaskRow::TaskRow(const Task &task, QWidget *parent)
     m_right->addWidget(actions);
     lay->addWidget(m_right, 0, Qt::AlignTop);
     updateIcons();
+    updateAlignment();
 
     connect(m_editBtn, &QToolButton::clicked, this, &TaskRow::startEdit);
     connect(m_pinBtn, &QToolButton::clicked, this, [this] {
@@ -217,8 +226,24 @@ void TaskRow::updateIcons()
     m_pinMark->setVisible(m_task.pinned);
 }
 
+// The right side is as tall as the hover buttons, and the age label is centered in it. Pad the checkbox and the
+// text so the first line of the task is centered on the same line, and a one-line row is evenly spaced.
+void TaskRow::updateAlignment()
+{
+    const int lineH = m_right->sizeHint().height();
+    const int textPad = qMax(0, (lineH - m_text->fontMetrics().height()) / 2);
+    m_text->setContentsMargins(0, textPad, 0, textPad);
+    const int checkPad = qMax(0, (lineH - m_check->sizeHint().height()) / 2);
+    m_checkHolder->layout()->setContentsMargins(0, checkPad, 0, 0);
+    // The editor replaces the text while editing; center it on the same line.
+    const int editPad = qMax(0, (lineH - m_editor->sizeHint().height()) / 2);
+    static_cast<QBoxLayout *>(layout())->setAlignment(m_editor, editPad > 0 ? Qt::AlignVCenter : Qt::AlignTop);
+}
+
 void TaskRow::changeEvent(QEvent *e)
 {
+    if (e->type() == QEvent::FontChange || e->type() == QEvent::StyleChange)
+        updateAlignment();
     if (e->type() == QEvent::PaletteChange)
         updateIcons();
     QFrame::changeEvent(e);

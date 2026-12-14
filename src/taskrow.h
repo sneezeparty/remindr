@@ -45,10 +45,12 @@ private:
     void finishEdit(bool save);
     void updateButtons();
     void updateIcons();
+    void updateAlignment();
 
     Task m_task;
     bool m_hover = false;
     QCheckBox *m_check;
+    QWidget *m_checkHolder;
     QLabel *m_text;
     QLineEdit *m_editor;
     QLabel *m_age;

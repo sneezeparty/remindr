@@ -183,6 +183,29 @@ private Q_SLOTS:
         QCOMPARE(stack->currentIndex(), 0);
     }
 
+    void rowContentsShareOneCenterLine()
+    {
+        QTRY_VERIFY(!rows().isEmpty());
+        QEvent leave(QEvent::Leave);
+        for (TaskRow *row : rows()) {
+            QApplication::sendEvent(row, &leave); // show the age label, not the hover buttons
+            auto *text = row->findChild<QLabel *>(QStringLiteral("TaskText"));
+            auto *age = row->findChild<QLabel *>(QStringLiteral("TaskAge"));
+            auto *check = row->findChild<QCheckBox *>();
+            QTRY_VERIFY(age->isVisible());
+            const int firstLine = text->mapTo(row, QPoint(0, text->contentsMargins().top() + text->fontMetrics().height() / 2)).y();
+            const int ageMid = age->mapTo(row, age->rect().center()).y();
+            const int checkMid = check->mapTo(row, check->rect().center()).y();
+            QVERIFY2(qAbs(firstLine - ageMid) <= 1, qPrintable(QStringLiteral("text %1 vs age %2").arg(firstLine).arg(ageMid)));
+            QVERIFY2(qAbs(checkMid - ageMid) <= 1, qPrintable(QStringLiteral("check %1 vs age %2").arg(checkMid).arg(ageMid)));
+        }
+        // A one-line row has the same space above and below its text.
+        TaskRow *one = rows().last();
+        auto *text = one->findChild<QLabel *>(QStringLiteral("TaskText"));
+        const QRect r = text->geometry();
+        QVERIFY(qAbs(r.top() - (one->height() - r.bottom() - 1)) <= 2);
+    }
+
     void colorFromRightClickMenu()
     {
         QTRY_VERIFY(!rows().isEmpty());
