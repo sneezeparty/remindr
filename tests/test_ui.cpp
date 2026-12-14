@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Drives the real window offscreen (QT_QPA_PLATFORM=offscreen, private D-Bus session via dbus-run-session).
 #include "app.h"
+#include "folderheader.h"
 #include "mainwindow.h"
 #include "settingsdialog.h"
 #include "taskrow.h"
@@ -8,9 +9,11 @@
 #include <QAbstractButton>
 #include <QApplication>
 #include <QCheckBox>
+#include <QDropEvent>
 #include <QContextMenuEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMimeData>
 #include <QMenu>
 #include <QPushButton>
 #include <QRadioButton>
@@ -62,6 +65,21 @@ class TestUi : public QObject
             if (r->taskId() == id && r->isVisible())
                 return r;
         return nullptr;
+    }
+
+    TaskRow *rowByText(const QString &text)
+    {
+        for (auto *r : rows())
+            if (r->findChild<QLabel *>(QStringLiteral("TaskText"))->text() == text)
+                return r;
+        return nullptr;
+    }
+    QString taskIdByText(const QString &text)
+    {
+        for (const Task &t : m_app->store()->all())
+            if (t.text == text && t.isOpen())
+                return t.id;
+        return {};
     }
 
     void shot(const QString &name, QWidget *w = nullptr)
@@ -310,6 +328,104 @@ private Q_SLOTS:
         m_app->setLaunchAtLogin(false);
         QTRY_VERIFY(!QFile::exists(file));
         QVERIFY(!m_app->settings()->launchAtLogin);
+    }
+
+    void folders()
+    {
+        TaskStore *store = m_app->store();
+        // New Folder starts renaming right away.
+        win()->newFolder();
+        QCOMPARE(store->folders().size(), 1);
+        const QString work = store->folders().first().id;
+        FolderHeader *header = win()->folderHeader(work);
+        QVERIFY(header && header->isRenaming());
+        auto *editor = header->findChild<QLineEdit *>();
+        QTest::keyClicks(editor, QStringLiteral("Work"));
+        QTest::keyClick(editor, Qt::Key_Return);
+        QTRY_COMPARE(store->findFolder(work)->name, QStringLiteral("Work"));
+
+        // "+" on the header makes the input add into the folder until Esc.
+        QTRY_VERIFY((header = win()->folderHeader(work)));
+        auto *plus = header->findChild<QToolButton *>();
+        QVERIFY(plus);
+        plus->click();
+        QTRY_COMPARE(win()->addTarget(), work);
+        QVERIFY(input()->placeholderText().contains(QStringLiteral("Work")));
+        addTask(QStringLiteral("Folder task"));
+        QString taskId;
+        QTRY_VERIFY(!(taskId = taskIdByText(QStringLiteral("Folder task"))).isEmpty());
+        QCOMPARE(store->find(taskId)->folderId, work);
+        QTest::keyClick(input(), Qt::Key_Escape);
+        QVERIFY(win()->addTarget().isEmpty());
+        addTask(QStringLiteral("Loose task"));
+        QTRY_VERIFY(!taskIdByText(QStringLiteral("Loose task")).isEmpty());
+        QVERIFY(store->find(taskIdByText(QStringLiteral("Loose task")))->folderId.isEmpty());
+        QTRY_VERIFY(win()->folderHeader(work) && win()->folderHeader(work)->isVisible());
+        shot(QStringLiteral("folders.png"));
+
+        // Clicking the header collapses and expands it; collapsed tasks are hidden.
+        QTRY_VERIFY((header = win()->folderHeader(work)));
+        QTest::mouseClick(header, Qt::LeftButton, {}, QPoint(30, header->height() / 2));
+        QTRY_VERIFY(store->findFolder(work)->collapsed);
+        QTRY_VERIFY(!rowTexts().contains(QStringLiteral("Folder task")));
+        QTRY_VERIFY(win()->folderHeader(work) && win()->folderHeader(work)->isVisible());
+        QTRY_VERIFY(rowTexts().contains(QStringLiteral("Loose task")));
+        shot(QStringLiteral("collapsed.png"));
+        QTRY_VERIFY((header = win()->folderHeader(work)));
+        header->setFocus();
+        QTest::keyClick(header, Qt::Key_Space);
+        QTRY_VERIFY(!store->findFolder(work)->collapsed);
+        QTRY_VERIFY(rowTexts().contains(QStringLiteral("Folder task")));
+
+        // Move to Folder from the right-click menu.
+        TaskRow *loose = nullptr;
+        QTRY_VERIFY2((loose = rowByText(QStringLiteral("Loose task"))), qPrintable(rowTexts().join(QStringLiteral(" | "))));
+        QMenu *menu = loose->createContextMenu();
+        auto *move = menu->findChild<QMenu *>(QStringLiteral("moveToFolder"));
+        QVERIFY(move);
+        QAction *toWork = nullptr;
+        for (QAction *a : move->actions())
+            if (a->text() == QStringLiteral("Work"))
+                toWork = a;
+        QVERIFY(toWork);
+        toWork->trigger();
+        QTRY_COMPARE(store->find(taskIdByText(QStringLiteral("Loose task")))->folderId, work);
+
+        // Dropping a dragged task outside any folder takes it out; onto the header puts it back.
+        QTRY_VERIFY(rowByText(QStringLiteral("Loose task")));
+        QWidget *list = rowByText(QStringLiteral("Loose task"))->parentWidget()->parentWidget();
+        const QString looseId = taskIdByText(QStringLiteral("Loose task"));
+        auto drop = [&](QWidget *target, QPoint at) {
+            QMimeData mime;
+            mime.setData(QString::fromLatin1(TaskRow::DragMimeType), looseId.toUtf8());
+            const QPointF p = target->mapTo(list, at);
+            QDragEnterEvent enter(p.toPoint(), Qt::MoveAction, &mime, Qt::LeftButton, {});
+            QApplication::sendEvent(list, &enter);
+            QVERIFY(enter.isAccepted());
+            QDropEvent dropEv(p, Qt::MoveAction, &mime, Qt::LeftButton, {});
+            QApplication::sendEvent(list, &dropEv);
+            QVERIFY(dropEv.isAccepted());
+        };
+        addTask(QStringLiteral("Anchor task"));
+        TaskRow *anchor = nullptr;
+        QTRY_VERIFY((anchor = rowByText(QStringLiteral("Anchor task"))));
+        QVERIFY(anchor->parentWidget() == list); // a task outside folders
+        drop(anchor, QPoint(10, 5));
+        QTRY_VERIFY(store->find(looseId)->folderId.isEmpty());
+        QTRY_VERIFY((header = win()->folderHeader(work)));
+        drop(header, QPoint(30, 5));
+        QTRY_COMPARE(store->find(looseId)->folderId, work);
+
+        // Delete shows the undo bar; Ctrl+Z brings the folder and its tasks back.
+        QTRY_VERIFY(win()->folderHeader(work));
+        m_app->deleteFolder(work);
+        QVERIFY(store->folders().isEmpty());
+        QTRY_VERIFY(undoBar()->isVisible());
+        QVERIFY2(undoBar()->findChild<QLabel *>()->text().contains(QStringLiteral("2 tasks moved out")), qPrintable(undoBar()->findChild<QLabel *>()->text()));
+        QTest::keySequence(win(), QKeySequence::Undo);
+        QTRY_COMPARE(store->folders().size(), 1);
+        QCOMPARE(store->find(looseId)->folderId, work);
+        QTRY_VERIFY(win()->folderHeader(work));
     }
 
     void exportsWritten()

@@ -9,6 +9,7 @@
 #include <QJsonObject>
 #include <QLocale>
 #include <QSaveFile>
+#include <QSet>
 #include <QUuid>
 #include <algorithm>
 
@@ -90,12 +91,20 @@ std::optional<Task> TaskStore::find(const QString &id) const
 
 void TaskStore::pushUndo(UndoKind kind, const Task &before)
 {
-    m_undo.append({kind, before});
+    UndoEntry e;
+    e.kind = kind;
+    e.before = before;
+    pushUndo(e);
+}
+
+void TaskStore::pushUndo(const UndoEntry &entry)
+{
+    m_undo.append(entry);
     while (m_undo.size() > MaxUndo)
         m_undo.removeFirst();
 }
 
-QString TaskStore::add(const QString &text, const QDateTime &now)
+QString TaskStore::add(const QString &text, const QDateTime &now, const QString &folderId)
 {
     const QString t = text.simplified();
     if (t.isEmpty())
@@ -104,6 +113,8 @@ QString TaskStore::add(const QString &text, const QDateTime &now)
     task.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     task.text = t;
     task.createdAt = now.toUTC();
+    if (folderIndex(folderId) >= 0)
+        task.folderId = folderId;
     m_tasks.append(task);
     Q_EMIT changed();
     return task.id;
@@ -183,6 +194,19 @@ bool TaskStore::undo()
 {
     while (!m_undo.isEmpty()) {
         const UndoEntry e = m_undo.takeLast();
+        if (e.kind == UndoKind::DeleteFolder) {
+            if (folderIndex(e.folder.id) >= 0)
+                continue;
+            m_folders.insert(qBound(0, e.folderIndex, int(m_folders.size())), e.folder);
+            // Put back the tasks that haven't been moved into another folder since.
+            for (const QString &tid : e.taskIds) {
+                const int ti = indexOf(tid);
+                if (ti >= 0 && m_tasks[ti].folderId.isEmpty())
+                    m_tasks[ti].folderId = e.folder.id;
+            }
+            Q_EMIT changed();
+            return true;
+        }
         const int i = indexOf(e.before.id);
         if (i < 0)
             continue;
@@ -196,6 +220,107 @@ bool TaskStore::undo()
         return true;
     }
     return false;
+}
+
+QList<Task> TaskStore::openTasks(SortOrder order, const QString &folderId) const
+{
+    QList<Task> out;
+    for (const Task &t : openTasks(order))
+        if (t.folderId == folderId)
+            out.append(t);
+    return out;
+}
+
+int TaskStore::folderIndex(const QString &id) const
+{
+    if (id.isEmpty())
+        return -1;
+    for (int i = 0; i < m_folders.size(); ++i)
+        if (m_folders[i].id == id)
+            return i;
+    return -1;
+}
+
+std::optional<Folder> TaskStore::findFolder(const QString &id) const
+{
+    const int i = folderIndex(id);
+    return i < 0 ? std::nullopt : std::optional<Folder>(m_folders[i]);
+}
+
+QString TaskStore::addFolder(const QString &name)
+{
+    const QString n = name.simplified();
+    if (n.isEmpty())
+        return {};
+    Folder f;
+    f.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    f.name = n;
+    m_folders.append(f);
+    Q_EMIT changed();
+    return f.id;
+}
+
+bool TaskStore::renameFolder(const QString &id, const QString &name)
+{
+    const int i = folderIndex(id);
+    const QString n = name.simplified();
+    if (i < 0 || n.isEmpty() || m_folders[i].name == n)
+        return false;
+    m_folders[i].name = n;
+    Q_EMIT changed();
+    return true;
+}
+
+bool TaskStore::deleteFolder(const QString &id)
+{
+    const int i = folderIndex(id);
+    if (i < 0)
+        return false;
+    UndoEntry e;
+    e.kind = UndoKind::DeleteFolder;
+    e.folder = m_folders[i];
+    e.folderIndex = i;
+    for (Task &t : m_tasks) {
+        if (t.folderId == id) {
+            e.taskIds.append(t.id);
+            t.folderId.clear();
+        }
+    }
+    m_folders.removeAt(i);
+    pushUndo(e);
+    Q_EMIT changed();
+    return true;
+}
+
+bool TaskStore::setFolderCollapsed(const QString &id, bool collapsed)
+{
+    const int i = folderIndex(id);
+    if (i < 0 || m_folders[i].collapsed == collapsed)
+        return false;
+    m_folders[i].collapsed = collapsed;
+    Q_EMIT changed();
+    return true;
+}
+
+bool TaskStore::moveFolder(const QString &id, int delta)
+{
+    const int i = folderIndex(id);
+    const int to = i + delta;
+    if (i < 0 || delta == 0 || to < 0 || to >= m_folders.size())
+        return false;
+    m_folders.move(i, to);
+    Q_EMIT changed();
+    return true;
+}
+
+bool TaskStore::setTaskFolder(const QString &taskId, const QString &folderId)
+{
+    const int i = indexOf(taskId);
+    if (i < 0 || m_tasks[i].folderId == folderId || (!folderId.isEmpty() && folderIndex(folderId) < 0))
+        return false;
+    m_tasks[i].folderId = folderId;
+    Q_EMIT changed();
+    return true;
 }
 
 QList<Task> TaskStore::openTasks(SortOrder order) const
@@ -258,11 +383,21 @@ QByteArray TaskStore::toJson() const
         o[QStringLiteral("removedAt")] = dateToJson(t.removedAt);
         o[QStringLiteral("pinned")] = t.pinned;
         o[QStringLiteral("color")] = t.color.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(t.color);
+        o[QStringLiteral("folderId")] = t.folderId.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(t.folderId);
         o[QStringLiteral("status")] = statusToString(t.status);
         arr.append(o);
     }
+    QJsonArray folders;
+    for (const Folder &f : m_folders) {
+        QJsonObject o;
+        o[QStringLiteral("id")] = f.id;
+        o[QStringLiteral("name")] = f.name;
+        o[QStringLiteral("collapsed")] = f.collapsed;
+        folders.append(o);
+    }
     QJsonObject root;
-    root[QStringLiteral("version")] = 1;
+    root[QStringLiteral("version")] = 2;
+    root[QStringLiteral("folders")] = folders;
     root[QStringLiteral("tasks")] = arr;
     return QJsonDocument(root).toJson(QJsonDocument::Indented);
 }
@@ -276,8 +411,21 @@ bool TaskStore::fromJson(const QByteArray &json, QString *error)
             *error = pe.errorString();
         return false;
     }
-    // Accept either {"version":1,"tasks":[...]} or a bare array.
+    // Accept {"version":2,"folders":[...],"tasks":[...]}, version 1 (no folders) or a bare array of tasks.
     const QJsonArray arr = doc.isArray() ? doc.array() : doc.object().value(QStringLiteral("tasks")).toArray();
+    QList<Folder> folders;
+    QSet<QString> folderIds;
+    for (const QJsonValue &v : doc.object().value(QStringLiteral("folders")).toArray()) {
+        const QJsonObject o = v.toObject();
+        Folder f;
+        f.id = o.value(QStringLiteral("id")).toString();
+        f.name = o.value(QStringLiteral("name")).toString().simplified();
+        f.collapsed = o.value(QStringLiteral("collapsed")).toBool();
+        if (f.id.isEmpty() || f.name.isEmpty() || folderIds.contains(f.id))
+            continue;
+        folderIds.insert(f.id);
+        folders.append(f);
+    }
     QList<Task> tasks;
     for (const QJsonValue &v : arr) {
         const QJsonObject o = v.toObject();
@@ -295,6 +443,9 @@ bool TaskStore::fromJson(const QByteArray &json, QString *error)
         t.color = o.value(QStringLiteral("color")).toString();
         if (!taskColorKeys().contains(t.color))
             t.color.clear(); // missing (older files) or unknown: no color
+        t.folderId = o.value(QStringLiteral("folderId")).toString();
+        if (!folderIds.contains(t.folderId))
+            t.folderId.clear();
         if (o.contains(QStringLiteral("status")))
             t.status = statusFromString(o.value(QStringLiteral("status")).toString());
         else
@@ -302,6 +453,7 @@ bool TaskStore::fromJson(const QByteArray &json, QString *error)
         tasks.append(t);
     }
     m_tasks = tasks;
+    m_folders = folders;
     m_undo.clear();
     Q_EMIT changed();
     return true;

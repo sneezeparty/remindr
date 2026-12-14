@@ -7,6 +7,8 @@
 #include <QTimer>
 #include <QWidget>
 
+#include <optional>
+
 class QLabel;
 class QLineEdit;
 class QPushButton;
@@ -17,6 +19,7 @@ class QVBoxLayout;
 namespace Remindr {
 
 class App;
+class FolderHeader;
 class TaskRow;
 
 class MainWindow : public QWidget
@@ -30,6 +33,12 @@ public:
     void hideUndo();
     void updateBlur();
     void focusInput();
+    // New tasks typed in the input go into this folder until cleared ("" = no folder).
+    void setAddTarget(const QString &folderId);
+    QString addTarget() const { return m_addTarget; }
+    // Creates a folder (optionally moving a task into it) and starts renaming it.
+    void newFolder(const QString &taskId = {});
+    FolderHeader *folderHeader(const QString &folderId) const;
     // Hides the window and frees its native surface and buffers (see App::hideWindow).
     void hideAndRelease();
 
@@ -47,6 +56,9 @@ protected:
 
 private:
     Qt::Edges edgesAt(const QPoint &pos) const;
+    std::optional<QString> dropFolderAt(const QPoint &listPos) const; // nullopt = not a drop target
+    void setDropHighlight(const QString &folderId);
+    void updateInputPlaceholder();
     void updateIcons();
 
     App *m_app;
@@ -60,6 +72,9 @@ private:
     QWidget *m_list;
     QVBoxLayout *m_listLayout;
     QLabel *m_empty;
+    QList<QPointer<QWidget>> m_items; // rows, headers and folder bodies made by rebuild()
+    QString m_addTarget;
+    QAction *m_clearTargetAction = nullptr;
     QWidget *m_undoBar;
     QLabel *m_undoLabel;
     QPushButton *m_undoBtn;

@@ -2,9 +2,13 @@
 #include "taskrow.h"
 #include "theme.h"
 
+#include <QApplication>
 #include <QCheckBox>
 #include <QContextMenuEvent>
+#include <QDrag>
 #include <QMenu>
+#include <QMimeData>
+#include <QMouseEvent>
 #include <QWidgetAction>
 #include <QEnterEvent>
 #include <QHBoxLayout>
@@ -194,6 +198,36 @@ QMenu *TaskRow::createContextMenu()
     none->setEnabled(!m_task.color.isEmpty());
 
     menu->addSeparator();
+    QMenu *move = menu->addMenu(QIcon::fromTheme(QStringLiteral("folder")), tr("Move to Folder"));
+    move->setObjectName(QStringLiteral("moveToFolder"));
+    auto later = [this](std::function<void()> f) {
+        QTimer::singleShot(0, this, std::move(f));
+    };
+    for (const Folder &f : std::as_const(m_folderChoices)) {
+        QAction *a = move->addAction(QIcon::fromTheme(QStringLiteral("folder")), f.name, this, [this, later, id = f.id] {
+            later([this, id] {
+                Q_EMIT folderRequested(m_task.id, id);
+            });
+        });
+        a->setCheckable(true);
+        a->setChecked(f.id == m_task.folderId);
+        a->setEnabled(f.id != m_task.folderId);
+    }
+    if (!m_task.folderId.isEmpty()) {
+        move->addSeparator();
+        move->addAction(QIcon::fromTheme(QStringLiteral("go-up")), tr("Out of Folder"), this, [this, later] {
+            later([this] {
+                Q_EMIT folderRequested(m_task.id, QString());
+            });
+        });
+    }
+    if (!move->isEmpty())
+        move->addSeparator();
+    move->addAction(QIcon::fromTheme(QStringLiteral("folder-new")), tr("New Folder…"), this, [this, later] {
+        later([this] {
+            Q_EMIT newFolderRequested(m_task.id);
+        });
+    });
     menu->addAction(m_editBtn->icon(), tr("Edit"), this, &TaskRow::startEdit);
     menu->addAction(m_pinBtn->icon(), m_task.pinned ? tr("Unpin") : tr("Pin to Top"), this, [this] {
         QTimer::singleShot(0, this, [this] {
@@ -206,6 +240,45 @@ QMenu *TaskRow::createContextMenu()
         });
     });
     return menu;
+}
+
+void TaskRow::mousePressEvent(QMouseEvent *e)
+{
+    m_dragArmed = e->button() == Qt::LeftButton && !isEditing();
+    m_pressPos = e->position().toPoint();
+    QFrame::mousePressEvent(e);
+}
+
+// Drag a task onto a folder (or out of one) to move it.
+void TaskRow::mouseMoveEvent(QMouseEvent *e)
+{
+    if (!m_dragArmed || !(e->buttons() & Qt::LeftButton)
+        || (e->position().toPoint() - m_pressPos).manhattanLength() < QApplication::startDragDistance()) {
+        QFrame::mouseMoveEvent(e);
+        return;
+    }
+    m_dragArmed = false;
+    auto *mime = new QMimeData;
+    mime->setData(QString::fromLatin1(DragMimeType), m_task.id.toUtf8());
+    mime->setText(m_task.text);
+    auto *drag = new QDrag(this);
+    drag->setMimeData(mime);
+    const bool hover = m_hover;
+    m_hover = false;
+    m_right->setCurrentIndex(0);
+    QPixmap pm = grab();
+    m_hover = hover;
+    QPixmap faded(pm.size());
+    faded.setDevicePixelRatio(pm.devicePixelRatio());
+    faded.fill(Qt::transparent);
+    {
+        QPainter p(&faded);
+        p.setOpacity(0.8);
+        p.drawPixmap(0, 0, pm);
+    }
+    drag->setPixmap(faded);
+    drag->setHotSpot(m_pressPos);
+    drag->exec(Qt::MoveAction); // the drop target updates the store
 }
 
 void TaskRow::contextMenuEvent(QContextMenuEvent *e)
@@ -260,7 +333,7 @@ void TaskRow::updateAge(const QDateTime &now, AgeDisplay mode)
     f.setBold(stale);
     m_age->setFont(f);
     const int days = ageInDays(m_task.createdAt, now);
-    m_age->setToolTip(stale ? tr("Open for %n day(s). Still needed?", nullptr, days)
+    m_age->setToolTip(stale ? tr("Open for %1 days. Still needed?").arg(days)
                             : tr("Added %1").arg(QLocale().toString(m_task.createdAt.toLocalTime(), QLocale::LongFormat)));
 }
 

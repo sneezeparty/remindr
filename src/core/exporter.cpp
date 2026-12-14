@@ -50,6 +50,33 @@ QString xmlEscape(const QString &s)
     return clean;
 }
 
+// Open tasks in display order: those outside folders first, then each folder that has any.
+struct OpenGroup {
+    QString heading; // empty for tasks outside folders
+    QList<Task> tasks;
+};
+
+QList<OpenGroup> openGroups(const TaskStore &store, SortOrder order)
+{
+    QList<OpenGroup> groups;
+    const QList<Task> loose = store.openTasks(order, QString());
+    if (!loose.isEmpty())
+        groups.append({QString(), loose});
+    for (const Folder &f : store.folders()) {
+        const QList<Task> tasks = store.openTasks(order, f.id);
+        if (!tasks.isEmpty())
+            groups.append({f.name, tasks});
+    }
+    return groups;
+}
+
+// " (Work)" after a history entry that was in a folder.
+QString folderSuffix(const TaskStore &store, const Task &t)
+{
+    const auto f = store.findFolder(t.folderId);
+    return f ? QStringLiteral(" (%1)").arg(f->name) : QString();
+}
+
 } // namespace
 
 QString renderMarkdown(const TaskStore &store, SortOrder order, const QDateTime &now)
@@ -58,15 +85,19 @@ QString renderMarkdown(const TaskStore &store, SortOrder order, const QDateTime 
     md += QStringLiteral("# Remindr\n\n");
     md += QStringLiteral("_Updated automatically by Remindr on %1. Edits made here are overwritten._\n\n").arg(localDateTime(now));
     md += QStringLiteral("## Open tasks\n\n");
-    const QList<Task> open = store.openTasks(order);
-    if (open.isEmpty())
+    const QList<OpenGroup> groups = openGroups(store, order);
+    if (groups.isEmpty())
         md += QStringLiteral("_No open tasks._\n");
-    for (const Task &t : open) {
-        md += QStringLiteral("- [ ] ");
-        if (t.pinned)
-            md += QStringLiteral("📌 ");
-        md += mdEscape(t.text);
-        md += QStringLiteral(" — added %1\n").arg(localDateTime(t.createdAt));
+    for (int g = 0; g < groups.size(); ++g) {
+        if (!groups[g].heading.isEmpty())
+            md += QStringLiteral("%1### %2\n\n").arg(g > 0 ? QStringLiteral("\n") : QString(), mdEscape(groups[g].heading));
+        for (const Task &t : groups[g].tasks) {
+            md += QStringLiteral("- [ ] ");
+            if (t.pinned)
+                md += QStringLiteral("📌 ");
+            md += mdEscape(t.text);
+            md += QStringLiteral(" — added %1\n").arg(localDateTime(t.createdAt));
+        }
     }
     md += QStringLiteral("\n## History\n");
     const QList<HistoryDay> days = store.history();
@@ -76,9 +107,9 @@ QString renderMarkdown(const TaskStore &store, SortOrder order, const QDateTime 
         md += QStringLiteral("\n### %1\n\n").arg(dayHeading(day.date));
         for (const Task &t : day.tasks) {
             if (t.status == TaskStatus::Completed)
-                md += QStringLiteral("- [x] %1 — completed %2\n").arg(mdEscape(t.text), localTime(t.completedAt));
+                md += QStringLiteral("- [x] %1 — completed %2%3\n").arg(mdEscape(t.text), localTime(t.completedAt), mdEscape(folderSuffix(store, t)));
             else
-                md += QStringLiteral("- [-] ~~%1~~ — removed %2\n").arg(mdEscape(t.text), localTime(t.removedAt));
+                md += QStringLiteral("- [-] ~~%1~~ — removed %2%3\n").arg(mdEscape(t.text), localTime(t.removedAt), mdEscape(folderSuffix(store, t)));
         }
     }
     return md;
@@ -162,13 +193,17 @@ QByteArray renderDocxDocumentXml(const TaskStore &store, SortOrder order, const 
     body += para(QStringLiteral("Remindr"), QStringLiteral("Title"));
     body += para(QStringLiteral("Updated automatically by Remindr on %1. Edits made here are overwritten.").arg(localDateTime(now)), {}, false, true);
     body += para(QStringLiteral("Open tasks"), QStringLiteral("Heading1"));
-    const QList<Task> open = store.openTasks(order);
-    if (open.isEmpty())
+    const QList<OpenGroup> groups = openGroups(store, order);
+    if (groups.isEmpty())
         body += para(QStringLiteral("No open tasks."), {}, false, true);
-    for (const Task &t : open) {
-        const QString text = (t.pinned ? QStringLiteral("📌 ") : QString()) + t.text;
-        body += taskPara(QStringLiteral("☐"), text,
-                         QStringLiteral(" — added %1").arg(localDateTime(t.createdAt)), false);
+    for (const OpenGroup &g : groups) {
+        if (!g.heading.isEmpty())
+            body += para(g.heading, QStringLiteral("Heading2"));
+        for (const Task &t : g.tasks) {
+            const QString text = (t.pinned ? QStringLiteral("📌 ") : QString()) + t.text;
+            body += taskPara(QStringLiteral("☐"), text,
+                             QStringLiteral(" — added %1").arg(localDateTime(t.createdAt)), false);
+        }
     }
     body += para(QStringLiteral("History"), QStringLiteral("Heading1"));
     const QList<HistoryDay> days = store.history();
@@ -178,9 +213,9 @@ QByteArray renderDocxDocumentXml(const TaskStore &store, SortOrder order, const 
         body += para(dayHeading(day.date), QStringLiteral("Heading2"));
         for (const Task &t : day.tasks) {
             if (t.status == TaskStatus::Completed)
-                body += taskPara(QStringLiteral("☑"), t.text, QStringLiteral(" — completed %1").arg(localTime(t.completedAt)), false);
+                body += taskPara(QStringLiteral("☑"), t.text, QStringLiteral(" — completed %1%2").arg(localTime(t.completedAt), folderSuffix(store, t)), false);
             else
-                body += taskPara(QStringLiteral("☒"), t.text, QStringLiteral(" — removed %1").arg(localTime(t.removedAt)), true);
+                body += taskPara(QStringLiteral("☒"), t.text, QStringLiteral(" — removed %1%2").arg(localTime(t.removedAt), folderSuffix(store, t)), true);
         }
     }
     QString doc = QStringLiteral(

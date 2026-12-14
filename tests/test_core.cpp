@@ -179,9 +179,9 @@ private Q_SLOTS:
         s.complete(b, t0().addSecs(100));
 
         const QJsonObject root = QJsonDocument::fromJson(s.toJson()).object();
-        QCOMPARE(root.value(QStringLiteral("version")).toInt(), 1);
+        QCOMPARE(root.value(QStringLiteral("version")).toInt(), 2);
         const QJsonObject first = root.value(QStringLiteral("tasks")).toArray().at(0).toObject();
-        for (const char *key : {"id", "text", "createdAt", "completedAt", "removedAt", "pinned", "color", "status"})
+        for (const char *key : {"id", "text", "createdAt", "completedAt", "removedAt", "pinned", "color", "folderId", "status"})
             QVERIFY2(first.contains(QLatin1String(key)), key);
         QCOMPARE(first.value(QStringLiteral("createdAt")).toString(), QStringLiteral("2026-12-01T09:00:00.000Z"));
         QVERIFY(first.value(QStringLiteral("completedAt")).isNull());
@@ -219,6 +219,86 @@ private Q_SLOTS:
         QVERIFY(old.find(QStringLiteral("1"))->color.isEmpty());
         QVERIFY(old.find(QStringLiteral("2"))->color.isEmpty());
         QCOMPARE(old.find(QStringLiteral("3"))->color, QStringLiteral("pink"));
+    }
+
+    void folders()
+    {
+        TaskStore s;
+        QVERIFY(s.addFolder(QStringLiteral("   ")).isEmpty());
+        const QString work = s.addFolder(QStringLiteral("  Work  "));
+        const QString home = s.addFolder(QStringLiteral("Home"));
+        QCOMPARE(s.findFolder(work)->name, QStringLiteral("Work"));
+
+        const QString a = s.add(QStringLiteral("loose"), t0());
+        const QString b = s.add(QStringLiteral("in work"), t0().addSecs(1), work);
+        const QString c = s.add(QStringLiteral("bogus folder"), t0().addSecs(2), QStringLiteral("nope"));
+        QCOMPARE(s.find(b)->folderId, work);
+        QVERIFY(s.find(c)->folderId.isEmpty()); // unknown folder: added outside folders
+        QCOMPARE(s.openTasks(SortOrder::OldestFirst, QString()).size(), 2);
+        QCOMPARE(s.openTasks(SortOrder::OldestFirst, work).value(0).id, b);
+        QCOMPARE(s.openTasks(SortOrder::OldestFirst).size(), 3); // the overall list still has everything
+
+        QVERIFY(s.setTaskFolder(a, home));
+        QVERIFY(!s.setTaskFolder(a, home));
+        QVERIFY(!s.setTaskFolder(a, QStringLiteral("nope")));
+        QVERIFY(s.renameFolder(home, QStringLiteral("House")));
+        QVERIFY(!s.renameFolder(home, QStringLiteral(" ")));
+        QVERIFY(s.setFolderCollapsed(home, true));
+        QVERIFY(!s.setFolderCollapsed(home, true));
+        QVERIFY(!s.moveFolder(work, -1)); // already first
+        QVERIFY(s.moveFolder(work, 1));
+        QCOMPARE(s.folders().value(0).id, home);
+
+        // Deleting a folder moves its tasks (open and closed) out, and undo puts everything back.
+        s.complete(a, t0().addSecs(50));
+        const QString d = s.add(QStringLiteral("also house"), t0().addSecs(3), home);
+        QVERIFY(s.deleteFolder(home));
+        QVERIFY(!s.findFolder(home));
+        QVERIFY(s.find(a)->folderId.isEmpty());
+        QVERIFY(s.find(d)->folderId.isEmpty());
+        QVERIFY(s.setTaskFolder(d, work)); // moved elsewhere before the undo: stays there
+        QVERIFY(s.undo());
+        QCOMPARE(s.folders().value(0).id, home); // back in its old place
+        QCOMPARE(s.findFolder(home)->name, QStringLiteral("House"));
+        QVERIFY(s.findFolder(home)->collapsed);
+        QCOMPARE(s.find(a)->folderId, home);
+        QCOMPARE(s.find(d)->folderId, work);
+
+        // Round trip, and files from before folders existed.
+        TaskStore s2;
+        QVERIFY(s2.fromJson(s.toJson()));
+        QCOMPARE(s2.folders(), s.folders());
+        QCOMPARE(s2.all(), s.all());
+        TaskStore v1;
+        QVERIFY(v1.fromJson(R"({"version":1,"tasks":[{"id":"1","text":"x","createdAt":"2026-12-01T09:00:00.000Z","status":"open"}]})"));
+        QVERIFY(v1.folders().isEmpty());
+        QVERIFY(v1.find(QStringLiteral("1"))->folderId.isEmpty());
+        TaskStore dangling;
+        QVERIFY(dangling.fromJson(R"({"version":2,"folders":[{"id":"f","name":"F"}],
+            "tasks":[{"id":"1","text":"x","createdAt":"2026-12-01T09:00:00.000Z","folderId":"gone"},
+                     {"id":"2","text":"y","createdAt":"2026-12-01T09:00:00.000Z","folderId":"f"}]})"));
+        QVERIFY(dangling.find(QStringLiteral("1"))->folderId.isEmpty());
+        QCOMPARE(dangling.find(QStringLiteral("2"))->folderId, QStringLiteral("f"));
+    }
+
+    void markdownGroupsByFolder()
+    {
+        TaskStore s;
+        const QString work = s.addFolder(QStringLiteral("Work"));
+        s.addFolder(QStringLiteral("Empty"));
+        s.add(QStringLiteral("loose task"), t0());
+        s.add(QStringLiteral("work task"), t0().addSecs(1), work);
+        const QString done = s.add(QStringLiteral("finished"), t0().addSecs(2), work);
+        s.complete(done, t0().addSecs(60));
+        const QString md = renderMarkdown(s, SortOrder::OldestFirst, t0().addDays(1));
+        const int loose = md.indexOf(QStringLiteral("- [ ] loose task"));
+        const int heading = md.indexOf(QStringLiteral("\n### Work\n\n- [ ] work task"));
+        QVERIFY2(loose > 0 && heading > loose, qPrintable(md));
+        QVERIFY(!md.contains(QStringLiteral("### Empty"))); // folders without open tasks are left out
+        QVERIFY(md.contains(QStringLiteral("- [x] finished — completed ")));
+        QVERIFY(md.contains(QStringLiteral(" (Work)\n")));
+        const QString xml = QString::fromUtf8(renderDocxDocumentXml(s, SortOrder::OldestFirst, t0().addDays(1)));
+        QVERIFY(xml.contains(QStringLiteral("<w:pStyle w:val=\"Heading2\"/></w:pPr><w:r><w:t xml:space=\"preserve\">Work</w:t>")));
     }
 
     void saveKeepsBackupAndRecovers()

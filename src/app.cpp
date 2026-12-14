@@ -195,6 +195,24 @@ void App::removeTask(const QString &id)
         m_window->showUndo(tr("Removed: “%1”").arg(t->text));
 }
 
+void App::deleteFolder(const QString &id)
+{
+    const auto f = m_store->findFolder(id);
+    if (!f)
+        return;
+    int moved = 0;
+    for (const Task &t : m_store->all())
+        moved += t.isOpen() && t.folderId == id;
+    if (!m_store->deleteFolder(id))
+        return;
+    QString msg = tr("Deleted folder “%1”").arg(f->name);
+    if (moved == 1)
+        msg = tr("Deleted folder “%1”. 1 task moved out.").arg(f->name);
+    else if (moved > 1)
+        msg = tr("Deleted folder “%1”. %2 tasks moved out.").arg(f->name).arg(moved);
+    m_window->showUndo(msg);
+}
+
 void App::undo()
 {
     if (m_store->undo())

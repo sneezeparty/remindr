@@ -28,6 +28,7 @@ To update, download the new release and install it the same way. To remove it: `
 | **Edit** | Double-click the task text or click the pencil. **Enter** saves, **Esc** cancels. |
 | **Pin** | The pin keeps a task at the top. Pinned tasks always stay above unpinned ones. |
 | **Color** | Right-click a task and pick one of 8 colors (red, orange, yellow, green, teal, blue, purple, pink). The task gets a tint and a stripe on its left. **No Color** removes it. The same menu also has Edit, Pin and Remove. Colors show only in the window, not in the saved files. |
+| **Folders** | Group tasks into collapsible folders. Create one from the menu (**New Folder**, Ctrl+Shift+N) or from a task's right-click menu (**Move to Folder → New Folder…**). Click a folder's header to expand or collapse it; Remindr remembers which are open. Move tasks by dragging them onto a folder (or out of it), or with **Move to Folder**. The **+** on a folder's header makes the input add new tasks into that folder until you press Esc. Right-click a folder to rename it (or press F2), move it up or down, or delete it. Deleting a folder moves its tasks out of it, and you can undo that. Tasks outside folders stay at the top. The header's count turns orange if a task in it has been open for 3 days or more. |
 | **Sort** | Settings → General → oldest first (default) or newest first. Applies within the pinned and unpinned groups. |
 | **Task age** | `3d` (default), the date and time added, or both. After **3 days** the label turns orange. |
 | **Appearance** | System, Light or Dark. *System* follows your KDE color scheme (or the freedesktop `color-scheme` portal setting on other desktops) and updates live. |
@@ -151,7 +152,7 @@ Remindr keeps one ongoing file up to date, with no save prompts. **Settings → 
 - **Change Folder…** opens the file chooser portal, so you can pick, for example, a folder inside an Obsidian vault.
 - **Format**: `Remindr.md` (Obsidian-friendly checklists), `Remindr.docx` (LibreOffice, OnlyOffice, Word, Google Drive), or **both** (default).
 
-The file lists **open tasks first** (pinned first, in your sort order), then **History** grouped by the day each task was completed or removed, newest day first. Updates go one way: Remindr rewrites the file on every change, so edits made in the file are overwritten. Writes are atomic (temp file + rename). If a write fails, Remindr keeps running, shows the error in Settings, and tries again on the next change.
+The file lists **open tasks first** (pinned first, in your sort order; tasks in folders under a heading per folder), then **History** grouped by the day each task was completed or removed, newest day first (a task that was in a folder shows its folder name in parentheses). Updates go one way: Remindr rewrites the file on every change, so edits made in the file are overwritten. Writes are atomic (temp file + rename). If a write fails, Remindr keeps running, shows the error in Settings, and tries again on the next change.
 
 Markdown looks like:
 
@@ -173,7 +174,10 @@ Markdown looks like:
 
 ```json
 {
-  "version": 1,
+  "version": 2,
+  "folders": [
+    { "id": "0b7d3c52-91e4-4f0e-8a5e-3c2f6d1e9b40", "name": "Work", "collapsed": false }
+  ],
   "tasks": [
     {
       "id": "6f1c2b1e-4c1a-4a7e-9a0b-2f0d4f5a9c11",
@@ -183,6 +187,7 @@ Markdown looks like:
       "removedAt": null,
       "pinned": false,
       "color": "blue",
+      "folderId": "0b7d3c52-91e4-4f0e-8a5e-3c2f6d1e9b40",
       "status": "open"
     }
   ]
@@ -197,10 +202,11 @@ Markdown looks like:
 | `completedAt` | string \| null | Set when `status` is `completed`. |
 | `removedAt` | string \| null | Set when `status` is `removed`. |
 | `pinned` | bool | |
+| `folderId` | string \| null | The `id` of the folder the task is in, or `null`. A missing folder loads as `null`. |
 | `color` | string \| null | One of `red`, `orange`, `yellow`, `green`, `teal`, `blue`, `purple`, `pink`, or `null` for none. Missing or unknown values load as none. |
 | `status` | `"open"` \| `"completed"` \| `"removed"` | If missing, it's derived from the timestamps. |
 
-The loader also accepts a bare array of task objects. Completed and removed tasks are kept as history. Before each save, the previous file is copied to `tasks.json.bak`; if `tasks.json` is unreadable, Remindr loads the backup.
+`folders` is in display order; each has an `id` (UUID), a `name` and `collapsed`. Version 1 files (no folders) load unchanged, and the loader also accepts a bare array of task objects. Completed and removed tasks are kept as history. Before each save, the previous file is copied to `tasks.json.bak`; if `tasks.json` is unreadable, Remindr loads the backup.
 
 ## Privacy
 

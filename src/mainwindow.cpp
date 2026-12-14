@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "mainwindow.h"
 #include "app.h"
+#include "folderheader.h"
 #include "settings.h"
 #include "taskrow.h"
 #include "theme.h"
@@ -9,6 +10,10 @@
 
 #include <QApplication>
 #include <QCloseEvent>
+#include <QDragMoveEvent>
+#include <QDropEvent>
+#include <QKeyEvent>
+#include <QMimeData>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -64,6 +69,9 @@ MainWindow::MainWindow(App *app)
     m_menuBtn->setPopupMode(QToolButton::InstantPopup);
     auto *menu = new QMenu(m_menuBtn);
     menu->addAction(QIcon::fromTheme(QStringLiteral("configure")), tr("Settings…"), QKeySequence(Qt::CTRL | Qt::Key_Comma), app, &App::openSettings);
+    menu->addAction(QIcon::fromTheme(QStringLiteral("folder-new")), tr("New Folder"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_N), this, [this] {
+        newFolder();
+    });
     menu->addAction(QIcon::fromTheme(QStringLiteral("folder-open")), tr("Open Saved Files Folder"), app, &App::openExportFolder);
     menu->addSeparator();
     menu->addAction(QIcon::fromTheme(QStringLiteral("edit-undo")), tr("Undo"), QKeySequence::Undo, app, &App::undo);
@@ -82,13 +90,24 @@ MainWindow::MainWindow(App *app)
     root->addWidget(m_titleBar);
 
     m_input = new QLineEdit(this);
-    m_input->setPlaceholderText(tr("Add a task and press Enter"));
     m_input->setClearButtonEnabled(true);
     m_input->setAccessibleName(tr("New task"));
-    connect(m_input, &QLineEdit::returnPressed, this, [this] {
-        m_app->store()->add(m_input->text()); // blank input is ignored by the store
-        m_input->clear();
+    m_input->installEventFilter(this);
+    m_clearTargetAction = m_input->addAction(QIcon::fromTheme(QStringLiteral("folder")), QLineEdit::LeadingPosition);
+    m_clearTargetAction->setVisible(false);
+    connect(m_clearTargetAction, &QAction::triggered, this, [this] {
+        setAddTarget(QString());
     });
+    connect(m_input, &QLineEdit::returnPressed, this, [this] {
+        const QString text = m_input->text();
+        m_input->clear();
+        const QString target = m_addTarget;
+        TaskStore *store = m_app->store();
+        if (store->add(text, QDateTime::currentDateTimeUtc(), target).isEmpty()) // blank input is ignored
+            return;
+        store->setFolderCollapsed(target, false); // show where the new task went
+    });
+    updateInputPlaceholder();
     root->addWidget(m_input);
 
     m_scroll = new QScrollArea(this);
@@ -98,6 +117,8 @@ MainWindow::MainWindow(App *app)
     m_scroll->viewport()->setAutoFillBackground(false);
     m_list = new QWidget;
     m_list->setAutoFillBackground(false);
+    m_list->setAcceptDrops(true); // tasks dragged onto a folder (or outside one) land here
+    m_list->installEventFilter(this);
     m_listLayout = new QVBoxLayout(m_list);
     m_listLayout->setContentsMargins(0, 0, 0, 0);
     m_listLayout->setSpacing(1);
@@ -179,27 +200,136 @@ void MainWindow::focusInput()
     m_input->setFocus();
 }
 
+void MainWindow::setAddTarget(const QString &folderId)
+{
+    m_addTarget = m_app->store()->findFolder(folderId) ? folderId : QString();
+    updateInputPlaceholder();
+}
+
+void MainWindow::updateInputPlaceholder()
+{
+    const auto f = m_app->store()->findFolder(m_addTarget);
+    if (!f)
+        m_addTarget.clear();
+    m_input->setPlaceholderText(f ? tr("Add to “%1” and press Enter").arg(f->name) : tr("Add a task and press Enter"));
+    m_input->setAccessibleName(f ? tr("New task in “%1”").arg(f->name) : tr("New task"));
+    m_clearTargetAction->setVisible(bool(f));
+    if (f)
+        m_clearTargetAction->setToolTip(tr("Adding to “%1”. Click or press Esc to add outside folders.").arg(f->name));
+}
+
+FolderHeader *MainWindow::folderHeader(const QString &folderId) const
+{
+    // Only the current rebuild's headers; older ones may still exist, waiting to be deleted.
+    for (const QPointer<QWidget> &w : m_items)
+        if (auto *h = qobject_cast<FolderHeader *>(w.data()); h && h->folderId() == folderId)
+            return h;
+    return nullptr;
+}
+
+void MainWindow::newFolder(const QString &taskId)
+{
+    TaskStore *store = m_app->store();
+    const QString id = store->addFolder(tr("New Folder"));
+    if (!taskId.isEmpty())
+        store->setTaskFolder(taskId, id);
+    if (FolderHeader *h = folderHeader(id)) {
+        m_scroll->ensureWidgetVisible(h);
+        h->startRename();
+    }
+}
+
 void MainWindow::rebuild()
 {
     const Settings *s = m_app->settings();
-    // Old rows may be mid-signal (e.g. an edit commit), so delete them later.
-    for (auto *row : m_list->findChildren<TaskRow *>(Qt::FindDirectChildrenOnly)) {
-        m_listLayout->removeWidget(row);
-        row->hide();
-        row->deleteLater();
+    TaskStore *store = m_app->store();
+    // Old widgets may be mid-signal (e.g. an edit commit), so delete them later.
+    for (const QPointer<QWidget> &w : std::as_const(m_items)) {
+        if (!w)
+            continue;
+        m_listLayout->removeWidget(w);
+        w->hide();
+        w->deleteLater();
     }
-    const QList<Task> tasks = m_app->store()->openTasks(s->sortOrder);
+    m_items.clear();
+
+    const QDateTime now = QDateTime::currentDateTimeUtc();
+    const QList<Folder> folders = store->folders();
     int index = 0;
-    for (const Task &t : tasks) {
-        auto *row = new TaskRow(t, m_list);
+    auto makeRow = [&](const Task &t, QWidget *parent) {
+        auto *row = new TaskRow(t, parent);
+        row->setFolderChoices(folders);
         connect(row, &TaskRow::completeRequested, m_app, &App::completeTask);
         connect(row, &TaskRow::removeRequested, m_app, &App::removeTask);
-        connect(row, &TaskRow::pinToggleRequested, m_app->store(), &TaskStore::togglePinned);
-        connect(row, &TaskRow::editCommitted, m_app->store(), &TaskStore::edit);
-        connect(row, &TaskRow::colorRequested, m_app->store(), &TaskStore::setColor);
+        connect(row, &TaskRow::pinToggleRequested, store, &TaskStore::togglePinned);
+        connect(row, &TaskRow::editCommitted, store, &TaskStore::edit);
+        connect(row, &TaskRow::colorRequested, store, &TaskStore::setColor);
+        connect(row, &TaskRow::folderRequested, store, &TaskStore::setTaskFolder);
+        connect(row, &TaskRow::newFolderRequested, this, &MainWindow::newFolder);
+        return row;
+    };
+
+    // Tasks outside folders first, then each folder: a header and (unless collapsed) an indented body.
+    for (const Task &t : store->openTasks(s->sortOrder, QString())) {
+        auto *row = makeRow(t, m_list);
         m_listLayout->insertWidget(index++, row);
+        m_items.append(row);
     }
-    m_empty->setVisible(tasks.isEmpty());
+    for (int i = 0; i < folders.size(); ++i) {
+        const Folder &f = folders[i];
+        const QList<Task> tasks = store->openTasks(s->sortOrder, f.id);
+        const int stale = int(std::count_if(tasks.begin(), tasks.end(), [&](const Task &t) {
+            return isStale(t.createdAt, now);
+        }));
+        auto *header = new FolderHeader(f, int(tasks.size()), stale, i > 0, i + 1 < folders.size(), m_list);
+        connect(header, &FolderHeader::toggleRequested, this, [this, store](const QString &id) {
+            const auto folder = store->findFolder(id);
+            if (!folder)
+                return;
+            QWidget *focus = QApplication::focusWidget();
+            const bool hadFocus = focus && focus->property(FolderHeader::FolderIdProperty).toString() == id;
+            store->setFolderCollapsed(id, !folder->collapsed);
+            if (FolderHeader *h = folderHeader(id); h && hadFocus)
+                h->setFocus(); // the header was rebuilt; keep keyboard focus on it
+        });
+        connect(header, &FolderHeader::addHereRequested, this, [this, store](const QString &id) {
+            store->setFolderCollapsed(id, false);
+            setAddTarget(id);
+            focusInput();
+        });
+        connect(header, &FolderHeader::renameCommitted, store, &TaskStore::renameFolder);
+        connect(header, &FolderHeader::moveRequested, store, &TaskStore::moveFolder);
+        connect(header, &FolderHeader::deleteRequested, m_app, &App::deleteFolder);
+        m_listLayout->insertWidget(index++, header);
+        m_items.append(header);
+
+        auto *body = new QWidget(m_list);
+        body->setObjectName(QStringLiteral("FolderBody"));
+        body->setProperty(FolderHeader::FolderIdProperty, f.id);
+        auto *bl = new QVBoxLayout(body);
+        bl->setContentsMargins(14, 1, 0, 4);
+        bl->setSpacing(1);
+        for (const Task &t : tasks)
+            bl->addWidget(makeRow(t, body));
+        if (tasks.isEmpty()) {
+            auto *hint = new QLabel(tr("Empty. Drag tasks here, or click + to add one."), body);
+            hint->setWordWrap(true);
+            QFont small = hint->font();
+            small.setPointSizeF(small.pointSizeF() * 0.9);
+            hint->setFont(small);
+            QPalette hp = hint->palette();
+            hp.setColor(QPalette::WindowText, Theme::mutedText());
+            hint->setPalette(hp);
+            hint->setContentsMargins(6, 2, 0, 2);
+            bl->addWidget(hint);
+        }
+        body->setVisible(!f.collapsed);
+        m_listLayout->insertWidget(index++, body);
+        m_items.append(body);
+    }
+    updateInputPlaceholder();
+    const QList<Task> tasks = store->openTasks(s->sortOrder);
+    m_empty->setVisible(tasks.isEmpty() && folders.isEmpty());
     m_count->setText(tasks.isEmpty() ? QString() : QStringLiteral("· %1").arg(tasks.size()));
     QPalette p = m_count->palette();
     p.setColor(QPalette::WindowText, Theme::mutedText());
@@ -212,7 +342,7 @@ void MainWindow::rebuild()
 void MainWindow::refreshAges()
 {
     const QDateTime now = QDateTime::currentDateTimeUtc();
-    for (auto *row : m_list->findChildren<TaskRow *>(Qt::FindDirectChildrenOnly))
+    for (auto *row : m_list->findChildren<TaskRow *>())
         row->updateAge(now, m_app->settings()->ageDisplay);
 }
 
@@ -350,8 +480,67 @@ void MainWindow::leaveEvent(QEvent *e)
     QWidget::leaveEvent(e);
 }
 
+std::optional<QString> MainWindow::dropFolderAt(const QPoint &listPos) const
+{
+    // The folder header or body under the cursor, or "" (no folder) anywhere else in the list.
+    for (QWidget *w = m_list->childAt(listPos); w && w != m_list; w = w->parentWidget()) {
+        const QVariant id = w->property(FolderHeader::FolderIdProperty);
+        if (id.isValid())
+            return id.toString();
+    }
+    return QString();
+}
+
+void MainWindow::setDropHighlight(const QString &folderId)
+{
+    for (auto *h : m_list->findChildren<FolderHeader *>())
+        h->setDropHighlight(!folderId.isEmpty() && h->folderId() == folderId);
+}
+
 bool MainWindow::eventFilter(QObject *o, QEvent *e)
 {
+    if (o == m_list) {
+        const QByteArray mime(TaskRow::DragMimeType);
+        switch (e->type()) {
+        case QEvent::DragEnter:
+        case QEvent::DragMove: {
+            auto *de = static_cast<QDragMoveEvent *>(e);
+            if (!de->mimeData()->hasFormat(QString::fromLatin1(mime)))
+                return false;
+            const auto target = dropFolderAt(de->position().toPoint());
+            setDropHighlight(target.value_or(QString()));
+            de->setDropAction(Qt::MoveAction);
+            de->accept();
+            return true;
+        }
+        case QEvent::DragLeave:
+            setDropHighlight(QString());
+            return false;
+        case QEvent::Drop: {
+            auto *de = static_cast<QDropEvent *>(e);
+            setDropHighlight(QString());
+            if (!de->mimeData()->hasFormat(QString::fromLatin1(mime)))
+                return false;
+            const QString taskId = QString::fromUtf8(de->mimeData()->data(QString::fromLatin1(mime)));
+            const auto target = dropFolderAt(de->position().toPoint());
+            de->setDropAction(Qt::MoveAction);
+            de->accept();
+            if (target) {
+                // Rebuilding deletes the dragged row; do it after the drag has finished.
+                QTimer::singleShot(0, this, [this, taskId, folderId = *target] {
+                    m_app->store()->setTaskFolder(taskId, folderId);
+                });
+            }
+            return true;
+        }
+        default:
+            break;
+        }
+    }
+    if (o == m_input && e->type() == QEvent::KeyPress && static_cast<QKeyEvent *>(e)->key() == Qt::Key_Escape && !m_addTarget.isEmpty()) {
+        setAddTarget(QString());
+        return true;
+    }
     if (o == m_titleBar && e->type() == QEvent::MouseButtonPress) {
         auto *me = static_cast<QMouseEvent *>(e);
         if (me->button() == Qt::LeftButton && windowHandle()) {

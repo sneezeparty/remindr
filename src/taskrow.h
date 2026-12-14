@@ -25,6 +25,10 @@ public:
     bool isEditing() const;
     // The right-click menu: a row of color swatches, then Edit / Pin / Remove. Public for tests.
     QMenu *createContextMenu();
+    // Folders offered under "Move to Folder" in the right-click menu.
+    void setFolderChoices(const QList<Folder> &folders) { m_folderChoices = folders; }
+
+    static constexpr const char *DragMimeType = "application/x-remindr-task-id";
 
 Q_SIGNALS:
     void completeRequested(const QString &id);
@@ -32,6 +36,8 @@ Q_SIGNALS:
     void pinToggleRequested(const QString &id);
     void editCommitted(const QString &id, const QString &text);
     void colorRequested(const QString &id, const QString &color); // empty = no color
+    void folderRequested(const QString &id, const QString &folderId); // empty = out of any folder
+    void newFolderRequested(const QString &id); // create a folder and move this task into it
 
 protected:
     void enterEvent(QEnterEvent *e) override;
@@ -40,6 +46,8 @@ protected:
     void paintEvent(QPaintEvent *e) override;
     void changeEvent(QEvent *e) override;
     void contextMenuEvent(QContextMenuEvent *e) override;
+    void mousePressEvent(QMouseEvent *e) override;
+    void mouseMoveEvent(QMouseEvent *e) override;
 
 private:
     void finishEdit(bool save);
@@ -48,6 +56,9 @@ private:
     void updateAlignment();
 
     Task m_task;
+    QList<Folder> m_folderChoices;
+    QPoint m_pressPos;
+    bool m_dragArmed = false;
     bool m_hover = false;
     QCheckBox *m_check;
     QWidget *m_checkHolder;

@@ -63,6 +63,7 @@ public Q_SLOTS:
     void quit();
     void completeTask(const QString &id);
     void removeTask(const QString &id);
+    void deleteFolder(const QString &id);
 
     // ---- D-Bus API ----
     Q_SCRIPTABLE void Toggle() { toggleWindow(); }
