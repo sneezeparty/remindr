@@ -37,7 +37,8 @@ Q_SIGNALS:
     void editCommitted(const QString &id, const QString &text);
     void colorRequested(const QString &id, const QString &color); // empty = no color
     void folderRequested(const QString &id, const QString &folderId); // empty = out of any folder
-    void newFolderRequested(const QString &id); // create a folder and move this task into it
+    void newFolderRequested(const QString &id); // create a folder and move this task into it ("" = just create one)
+    void newTaskRequested(const QString &folderId); // start typing a new task next to this one
 
 protected:
     void enterEvent(QEnterEvent *e) override;

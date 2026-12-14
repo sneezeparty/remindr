@@ -138,6 +138,13 @@ QMenu *FolderHeader::createContextMenu()
             Q_EMIT addHereRequested(m_folder.id);
         });
     });
+    QAction *newFolder = menu->addAction(QIcon::fromTheme(QStringLiteral("folder-new")), tr("New Folder"), this, [this] {
+        emitLater([this] {
+            Q_EMIT newFolderRequested();
+        });
+    });
+    newFolder->setObjectName(QStringLiteral("newFolder"));
+    menu->addSeparator();
     menu->addAction(QIcon::fromTheme(QStringLiteral("edit-rename")), tr("Rename"), QKeySequence(Qt::Key_F2), this, &FolderHeader::startRename);
     menu->addSeparator();
     QAction *up = menu->addAction(QIcon::fromTheme(QStringLiteral("go-up")), tr("Move Up"), this, [this] {

@@ -239,6 +239,19 @@ QMenu *TaskRow::createContextMenu()
             Q_EMIT removeRequested(m_task.id);
         });
     });
+    menu->addSeparator();
+    QAction *newTask = menu->addAction(QIcon::fromTheme(QStringLiteral("list-add")), tr("New Task"), this, [this, later] {
+        later([this] {
+            Q_EMIT newTaskRequested(m_task.folderId);
+        });
+    });
+    newTask->setObjectName(QStringLiteral("newTask"));
+    QAction *newFolder = menu->addAction(QIcon::fromTheme(QStringLiteral("folder-new")), tr("New Folder"), this, [this, later] {
+        later([this] {
+            Q_EMIT newFolderRequested(QString());
+        });
+    });
+    newFolder->setObjectName(QStringLiteral("newFolder"));
     return menu;
 }
 

@@ -10,6 +10,7 @@
 
 #include <QApplication>
 #include <QCloseEvent>
+#include <QContextMenuEvent>
 #include <QDragMoveEvent>
 #include <QDropEvent>
 #include <QKeyEvent>
@@ -101,11 +102,7 @@ MainWindow::MainWindow(App *app)
     connect(m_input, &QLineEdit::returnPressed, this, [this] {
         const QString text = m_input->text();
         m_input->clear();
-        const QString target = m_addTarget;
-        TaskStore *store = m_app->store();
-        if (store->add(text, QDateTime::currentDateTimeUtc(), target).isEmpty()) // blank input is ignored
-            return;
-        store->setFolderCollapsed(target, false); // show where the new task went
+        submitInput(text);
     });
     updateInputPlaceholder();
     root->addWidget(m_input);
@@ -211,7 +208,7 @@ void MainWindow::updateInputPlaceholder()
     const auto f = m_app->store()->findFolder(m_addTarget);
     if (!f)
         m_addTarget.clear();
-    m_input->setPlaceholderText(f ? tr("Add to “%1” and press Enter").arg(f->name) : tr("Add a task and press Enter"));
+    m_input->setPlaceholderText(f ? tr("Add to “%1” and press Enter").arg(f->name) : tr("Add a task, or type “Name:” for a folder"));
     m_input->setAccessibleName(f ? tr("New task in “%1”").arg(f->name) : tr("New task"));
     m_clearTargetAction->setVisible(bool(f));
     if (f)
@@ -225,6 +222,74 @@ FolderHeader *MainWindow::folderHeader(const QString &folderId) const
         if (auto *h = qobject_cast<FolderHeader *>(w.data()); h && h->folderId() == folderId)
             return h;
     return nullptr;
+}
+
+void MainWindow::startNewTask(const QString &folderId)
+{
+    if (!folderId.isEmpty())
+        m_app->store()->setFolderCollapsed(folderId, false);
+    setAddTarget(folderId);
+    activateWindow();
+    focusInput();
+}
+
+void MainWindow::submitInput(const QString &text)
+{
+    TaskStore *store = m_app->store();
+    const QString t = text.simplified();
+    if (t.size() > 1 && t.endsWith(QLatin1Char(':'))) {
+        // "Groceries:" makes a folder (or picks the one with that name) and adds the next tasks to it.
+        const QString name = t.chopped(1).trimmed();
+        QString id;
+        for (const Folder &f : store->folders())
+            if (f.name.compare(name, Qt::CaseInsensitive) == 0) {
+                id = f.id;
+                break;
+            }
+        if (id.isEmpty())
+            id = store->addFolder(name);
+        store->setFolderCollapsed(id, false);
+        setAddTarget(id);
+        if (FolderHeader *h = folderHeader(id))
+            m_scroll->ensureWidgetVisible(h);
+        return;
+    }
+    const QString target = m_addTarget;
+    if (store->add(t, QDateTime::currentDateTimeUtc(), target).isEmpty()) // blank input is ignored
+        return;
+    store->setFolderCollapsed(target, false); // show where the new task went
+}
+
+QMenu *MainWindow::createListMenu(const QString &folderId)
+{
+    auto *menu = new QMenu(this);
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    const auto f = m_app->store()->findFolder(folderId);
+    QAction *task = menu->addAction(QIcon::fromTheme(QStringLiteral("list-add")),
+                                    f ? tr("New Task in “%1”").arg(f->name) : tr("New Task"), this, [this, id = f ? folderId : QString()] {
+                                        startNewTask(id);
+                                    });
+    task->setObjectName(QStringLiteral("newTask"));
+    QAction *folder = menu->addAction(QIcon::fromTheme(QStringLiteral("folder-new")), tr("New Folder"), this, [this] {
+        newFolder();
+    });
+    folder->setObjectName(QStringLiteral("newFolder"));
+    return menu;
+}
+
+void MainWindow::contextMenuEvent(QContextMenuEvent *e)
+{
+    // Right-clicks that no child handled: empty list space, folder bodies, the title bar, the window edge.
+    QString folderId;
+    for (QWidget *w = childAt(e->pos()); w && w != this; w = w->parentWidget()) {
+        const QVariant id = w->property(FolderHeader::FolderIdProperty);
+        if (id.isValid()) {
+            folderId = id.toString();
+            break;
+        }
+    }
+    createListMenu(folderId)->popup(e->globalPos());
+    e->accept();
 }
 
 void MainWindow::newFolder(const QString &taskId)
@@ -266,6 +331,7 @@ void MainWindow::rebuild()
         connect(row, &TaskRow::colorRequested, store, &TaskStore::setColor);
         connect(row, &TaskRow::folderRequested, store, &TaskStore::setTaskFolder);
         connect(row, &TaskRow::newFolderRequested, this, &MainWindow::newFolder);
+        connect(row, &TaskRow::newTaskRequested, this, &MainWindow::startNewTask);
         return row;
     };
 
@@ -292,10 +358,9 @@ void MainWindow::rebuild()
             if (FolderHeader *h = folderHeader(id); h && hadFocus)
                 h->setFocus(); // the header was rebuilt; keep keyboard focus on it
         });
-        connect(header, &FolderHeader::addHereRequested, this, [this, store](const QString &id) {
-            store->setFolderCollapsed(id, false);
-            setAddTarget(id);
-            focusInput();
+        connect(header, &FolderHeader::addHereRequested, this, &MainWindow::startNewTask);
+        connect(header, &FolderHeader::newFolderRequested, this, [this] {
+            newFolder();
         });
         connect(header, &FolderHeader::renameCommitted, store, &TaskStore::renameFolder);
         connect(header, &FolderHeader::moveRequested, store, &TaskStore::moveFolder);
@@ -536,6 +601,18 @@ bool MainWindow::eventFilter(QObject *o, QEvent *e)
         default:
             break;
         }
+    }
+    if (o == m_input && e->type() == QEvent::ContextMenu) {
+        // The usual cut/copy/paste menu, plus New Folder.
+        auto *ce = static_cast<QContextMenuEvent *>(e);
+        QMenu *menu = m_input->createStandardContextMenu();
+        menu->setAttribute(Qt::WA_DeleteOnClose);
+        menu->addSeparator();
+        menu->addAction(QIcon::fromTheme(QStringLiteral("folder-new")), tr("New Folder"), this, [this] {
+            newFolder();
+        });
+        menu->popup(ce->globalPos());
+        return true;
     }
     if (o == m_input && e->type() == QEvent::KeyPress && static_cast<QKeyEvent *>(e)->key() == Qt::Key_Escape && !m_addTarget.isEmpty()) {
         setAddTarget(QString());

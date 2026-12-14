@@ -33,6 +33,7 @@ public:
 Q_SIGNALS:
     void toggleRequested(const QString &id);
     void addHereRequested(const QString &id);
+    void newFolderRequested();
     void renameCommitted(const QString &id, const QString &name);
     void moveRequested(const QString &id, int delta);
     void deleteRequested(const QString &id);

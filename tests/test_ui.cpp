@@ -428,6 +428,104 @@ private Q_SLOTS:
         QTRY_VERIFY(win()->folderHeader(work));
     }
 
+    QMenu *rightClick(QWidget *w, QPoint at)
+    {
+        QContextMenuEvent ev(QContextMenuEvent::Mouse, at, w->mapToGlobal(at));
+        QApplication::sendEvent(w, &ev);
+        QMenu *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        if (!menu)
+            QTest::qWait(50), menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        return menu;
+    }
+    QAction *actionNamed(QMenu *menu, const QString &name)
+    {
+        for (QAction *a : menu->actions())
+            if (a->objectName() == name)
+                return a;
+        return nullptr;
+    }
+
+    void typedFoldersAndRightClickMenus()
+    {
+        TaskStore *store = m_app->store();
+        const int before = int(store->folders().size());
+        // "Name:" in the input makes a folder and adds the following tasks to it.
+        addTask(QStringLiteral("Groceries:"));
+        QTRY_COMPARE(int(store->folders().size()), before + 1);
+        const QString groceries = store->folders().last().id;
+        QCOMPARE(store->findFolder(groceries)->name, QStringLiteral("Groceries"));
+        QCOMPARE(win()->addTarget(), groceries);
+        QVERIFY(taskIdByText(QStringLiteral("Groceries:")).isEmpty());
+        addTask(QStringLiteral("Milk"));
+        QTRY_VERIFY(!taskIdByText(QStringLiteral("Milk")).isEmpty());
+        QCOMPARE(store->find(taskIdByText(QStringLiteral("Milk")))->folderId, groceries);
+        // An existing name (any case) picks that folder instead of making another.
+        addTask(QStringLiteral("work:"));
+        QCOMPARE(int(store->folders().size()), before + 1);
+        QCOMPARE(store->findFolder(win()->addTarget())->name, QStringLiteral("Work"));
+        // A colon inside the text is just a task.
+        QTest::keyClick(input(), Qt::Key_Escape);
+        addTask(QStringLiteral("Call Bob: invoice"));
+        QTRY_VERIFY(!taskIdByText(QStringLiteral("Call Bob: invoice")).isEmpty());
+        QCOMPARE(int(store->folders().size()), before + 1);
+
+        // Right-click on empty space below the list: New Task / New Folder.
+        QTRY_VERIFY(rowByText(QStringLiteral("Call Bob: invoice")));
+        QWidget *list = rowByText(QStringLiteral("Call Bob: invoice"))->parentWidget();
+        QMenu *menu = rightClick(list, QPoint(20, list->height() - 3));
+        QVERIFY(menu);
+        shot(QStringLiteral("list-menu.png"), menu);
+        QVERIFY(actionNamed(menu, QStringLiteral("newFolder")));
+        QAction *newTask = actionNamed(menu, QStringLiteral("newTask"));
+        QVERIFY(newTask);
+        QCOMPARE(newTask->text(), QStringLiteral("New Task"));
+        win()->setAddTarget(groceries);
+        newTask->trigger();
+        menu->close();
+        QVERIFY(win()->addTarget().isEmpty());
+        QTRY_VERIFY(input()->hasFocus());
+
+        // Inside a folder, the task goes into that folder.
+        TaskRow *milk = nullptr;
+        QTRY_VERIFY((milk = rowByText(QStringLiteral("Milk"))));
+        QWidget *body = milk->parentWidget();
+        QCOMPARE(body->objectName(), QStringLiteral("FolderBody"));
+        menu = rightClick(body, QPoint(2, body->height() - 2));
+        QVERIFY(menu);
+        QCOMPARE(actionNamed(menu, QStringLiteral("newTask"))->text(), QStringLiteral("New Task in “Groceries”"));
+        actionNamed(menu, QStringLiteral("newTask"))->trigger();
+        menu->close();
+        QCOMPARE(win()->addTarget(), groceries);
+
+        // A task's own menu has both too. (Each change rebuilds the list, deleting the row and its menu.)
+        QTest::keyClick(input(), Qt::Key_Escape);
+        QVERIFY(win()->addTarget().isEmpty());
+        actionNamed(milk->createContextMenu(), QStringLiteral("newTask"))->trigger();
+        QTRY_COMPARE(win()->addTarget(), groceries); // emitted after the menu closes
+        QTRY_VERIFY((milk = rowByText(QStringLiteral("Milk"))));
+        actionNamed(milk->createContextMenu(), QStringLiteral("newFolder"))->trigger();
+        QTRY_COMPARE(int(store->folders().size()), before + 2);
+        const QString made = store->folders().last().id;
+        QTRY_VERIFY(win()->folderHeader(made) && win()->folderHeader(made)->isRenaming());
+        QTest::keyClick(win()->folderHeader(made)->findChild<QLineEdit *>(), Qt::Key_Escape);
+        QVERIFY(store->find(taskIdByText(QStringLiteral("Milk")))->folderId == groceries); // not moved
+
+        // A folder header's menu, and the input's own menu.
+        FolderHeader *header = nullptr;
+        QTRY_VERIFY((header = win()->folderHeader(groceries)));
+        QMenu *headerMenu = header->createContextMenu();
+        QVERIFY(actionNamed(headerMenu, QStringLiteral("newFolder")));
+        delete headerMenu;
+        menu = rightClick(input(), QPoint(10, 5));
+        QVERIFY(menu);
+        bool hasNewFolder = false;
+        for (QAction *a : menu->actions())
+            hasNewFolder |= a->text() == QStringLiteral("New Folder");
+        QVERIFY(hasNewFolder);
+        QVERIFY(menu->actions().size() > 3); // still has cut/copy/paste
+        menu->close();
+    }
+
     void exportsWritten()
     {
         const QString folder = m_app->settings()->effectiveExportFolder();

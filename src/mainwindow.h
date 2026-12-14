@@ -11,6 +11,7 @@
 
 class QLabel;
 class QLineEdit;
+class QMenu;
 class QPushButton;
 class QScrollArea;
 class QToolButton;
@@ -39,6 +40,12 @@ public:
     // Creates a folder (optionally moving a task into it) and starts renaming it.
     void newFolder(const QString &taskId = {});
     FolderHeader *folderHeader(const QString &folderId) const;
+    // Opens (if needed) the folder and puts the cursor in the input, adding there.
+    void startNewTask(const QString &folderId = {});
+    // Handles a line typed in the input: "Name:" opens or creates a folder, anything else is a task.
+    void submitInput(const QString &text);
+    // The menu for right-clicks outside a task or folder header ("" = not inside a folder).
+    QMenu *createListMenu(const QString &folderId);
     // Hides the window and frees its native surface and buffers (see App::hideWindow).
     void hideAndRelease();
 
@@ -53,6 +60,7 @@ protected:
     void leaveEvent(QEvent *e) override;
     bool eventFilter(QObject *o, QEvent *e) override;
     void changeEvent(QEvent *e) override;
+    void contextMenuEvent(QContextMenuEvent *e) override;
 
 private:
     Qt::Edges edgesAt(const QPoint &pos) const;
