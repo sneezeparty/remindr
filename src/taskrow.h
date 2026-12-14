@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include "taskstore.h"
+
+#include <QFrame>
+
+class QCheckBox;
+class QLabel;
+class QLineEdit;
+class QStackedWidget;
+class QToolButton;
+
+namespace Remindr {
+
+class TaskRow : public QFrame
+{
+    Q_OBJECT
+public:
+    TaskRow(const Task &task, QWidget *parent = nullptr);
+    QString taskId() const { return m_task.id; }
+    void updateAge(const QDateTime &now, AgeDisplay mode);
+    void startEdit();
+    bool isEditing() const;
+
+Q_SIGNALS:
+    void completeRequested(const QString &id);
+    void removeRequested(const QString &id);
+    void pinToggleRequested(const QString &id);
+    void editCommitted(const QString &id, const QString &text);
+
+protected:
+    void enterEvent(QEnterEvent *e) override;
+    void leaveEvent(QEvent *e) override;
+    bool eventFilter(QObject *o, QEvent *e) override;
+    void paintEvent(QPaintEvent *e) override;
+    void changeEvent(QEvent *e) override;
+
+private:
+    void finishEdit(bool save);
+    void updateButtons();
+    void updateIcons();
+
+    Task m_task;
+    bool m_hover = false;
+    QCheckBox *m_check;
+    QLabel *m_text;
+    QLineEdit *m_editor;
+    QLabel *m_age;
+    QLabel *m_pinMark;
+    QStackedWidget *m_right;
+    QToolButton *m_editBtn;
+    QToolButton *m_pinBtn;
+    QToolButton *m_removeBtn;
+};
+
+} // namespace Remindr

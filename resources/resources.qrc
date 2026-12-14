@@ -1,0 +1,7 @@
+<!DOCTYPE RCC>
+<RCC version="1.0">
+    <qresource prefix="/">
+        <file>kwin-script.js</file>
+        <file>local.remindr.tasks.svg</file>
+    </qresource>
+</RCC>

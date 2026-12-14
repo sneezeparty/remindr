@@ -1,0 +1,21 @@
+[Desktop Entry]
+Type=Application
+Name=Remindr
+GenericName=Task Reminder
+Comment=Small task window that stays visible while you work
+Exec=remindr
+Icon=local.remindr.tasks
+Terminal=false
+Categories=Utility;Office;ProjectManagement;
+Keywords=todo;tasks;reminder;checklist;
+StartupNotify=false
+SingleMainWindow=true
+Actions=toggle;settings;
+
+[Desktop Action toggle]
+Name=Show/Hide Window
+Exec=remindr --toggle
+
+[Desktop Action settings]
+Name=Settings
+Exec=remindr --settings

@@ -1,0 +1,263 @@
+// SPDX-License-Identifier: MIT
+// Drives the real window offscreen (QT_QPA_PLATFORM=offscreen, private D-Bus session via dbus-run-session).
+#include "app.h"
+#include "mainwindow.h"
+#include "settingsdialog.h"
+#include "taskrow.h"
+
+#include <QAbstractButton>
+#include <QApplication>
+#include <QCheckBox>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QRadioButton>
+#include <QStackedWidget>
+#include <QTemporaryDir>
+#include <QStyle>
+#include <QTest>
+#include <QToolButton>
+
+using namespace Remindr;
+
+class TestUi : public QObject
+{
+    Q_OBJECT
+    QTemporaryDir m_home;
+    App *m_app = nullptr;
+
+    MainWindow *win() { return m_app->window(); }
+    QList<TaskRow *> rows()
+    {
+        QList<TaskRow *> out;
+        for (auto *r : win()->findChildren<TaskRow *>())
+            if (r->isVisible())
+                out.append(r);
+        std::sort(out.begin(), out.end(), [](TaskRow *a, TaskRow *b) {
+            return a->mapTo(a->window(), QPoint()).y() < b->mapTo(b->window(), QPoint()).y();
+        });
+        return out;
+    }
+    QLineEdit *input() { return win()->findChild<QLineEdit *>(); }
+    QWidget *undoBar() { return win()->findChild<QWidget *>(QStringLiteral("UndoBar")); }
+    void addTask(const QString &text)
+    {
+        input()->setFocus();
+        QTest::keyClicks(input(), text);
+        QTest::keyClick(input(), Qt::Key_Return);
+        QCoreApplication::processEvents();
+    }
+    QStringList rowTexts()
+    {
+        QStringList out;
+        for (auto *r : rows())
+            out << r->findChildren<QLabel *>().first()->text();
+        return out;
+    }
+    void shot(const QString &name)
+    {
+        const QString dir = qEnvironmentVariable("REMINDR_SHOTS");
+        if (!dir.isEmpty())
+            win()->grab().save(dir + QLatin1Char('/') + name);
+    }
+
+private Q_SLOTS:
+    void initTestCase()
+    {
+        qputenv("HOME", m_home.path().toUtf8()); // default export folder is ~/Documents/Remindr: keep it in the sandbox
+        qputenv("XDG_CONFIG_HOME", m_home.filePath(QStringLiteral("config")).toUtf8());
+        qputenv("XDG_DATA_HOME", m_home.filePath(QStringLiteral("data")).toUtf8());
+        qputenv("REMINDR_NO_KWIN", "1");
+        m_app = new App;
+        QVERIFY(m_app->start({}));
+        QVERIFY(QTest::qWaitForWindowExposed(win()));
+        QVERIFY(win()->isVisible());
+    }
+
+    void addViaEnter()
+    {
+        addTask(QStringLiteral("First task"));
+        addTask(QStringLiteral("Second task with a much longer description that has to wrap"));
+        addTask(QStringLiteral("   ")); // ignored
+        QCOMPARE(rowTexts(), QStringList({QStringLiteral("First task"), QStringLiteral("Second task with a much longer description that has to wrap")}));
+        QVERIFY(input()->text().isEmpty());
+        QVERIFY(QFile::exists(m_home.filePath(QStringLiteral("data/local.remindr.tasks/tasks.json"))));
+        shot(QStringLiteral("added.png"));
+    }
+
+    void completeShowsUndoAndCtrlZRestores()
+    {
+        auto *check = rows().first()->findChild<QCheckBox *>();
+        QTest::mouseClick(check, Qt::LeftButton, {}, QPoint(5, check->height() / 2));
+        QTRY_COMPARE(rows().size(), 1);
+        QVERIFY(undoBar()->isVisible());
+        QVERIFY(undoBar()->findChild<QLabel *>()->text().contains(QStringLiteral("First task")));
+        shot(QStringLiteral("undo-bar.png"));
+        QTest::keyClick(win(), Qt::Key_Z, Qt::ControlModifier);
+        QTRY_COMPARE(rows().size(), 2);
+        QVERIFY(!undoBar()->isVisible());
+    }
+
+    void removeAndUndoButton()
+    {
+        TaskRow *row = rows().last();
+        QTest::mouseMove(row);
+        auto buttons = row->findChildren<QToolButton *>();
+        QToolButton *remove = nullptr;
+        for (auto *b : buttons)
+            if (b->toolTip().startsWith(QStringLiteral("Remove")))
+                remove = b;
+        QVERIFY(remove);
+        remove->click();
+        QTRY_COMPARE(rows().size(), 1);
+        QVERIFY(undoBar()->isVisible());
+        undoBar()->findChild<QPushButton *>()->click();
+        QTRY_COMPARE(rows().size(), 2);
+    }
+
+    void editWithEnterAndCancelWithEsc()
+    {
+        QTRY_VERIFY(!rows().isEmpty());
+        TaskRow *row = rows().first();
+        QLabel *label = row->findChildren<QLabel *>().first();
+        QTest::mouseDClick(label, Qt::LeftButton);
+        auto *editor = row->findChild<QLineEdit *>();
+        QVERIFY(editor->isVisible());
+        editor->selectAll();
+        QTest::keyClicks(editor, QStringLiteral("Renamed"));
+        QTest::keyClick(editor, Qt::Key_Return);
+        QTRY_VERIFY(rowTexts().contains(QStringLiteral("Renamed")));
+
+        row = rows().first();
+        label = row->findChildren<QLabel *>().first();
+        QTest::mouseDClick(label, Qt::LeftButton);
+        editor = row->findChild<QLineEdit *>();
+        editor->selectAll();
+        QTest::keyClicks(editor, QStringLiteral("Should not stick"));
+        QTest::keyClick(editor, Qt::Key_Escape);
+        QCoreApplication::processEvents();
+        QVERIFY(rowTexts().contains(QStringLiteral("Renamed")));
+        QVERIFY(!rowTexts().contains(QStringLiteral("Should not stick")));
+    }
+
+    void pinMovesToTop()
+    {
+        QCOMPARE(rowTexts().value(0), QStringLiteral("Renamed"));
+        TaskRow *second = rows().last();
+        QToolButton *pin = nullptr;
+        for (auto *b : second->findChildren<QToolButton *>())
+            if (b->toolTip().startsWith(QStringLiteral("Pin")))
+                pin = b;
+        QVERIFY(pin);
+        pin->click();
+        QTRY_COMPARE(rowTexts().value(0), QStringLiteral("Second task with a much longer description that has to wrap"));
+        addTask(QStringLiteral("Third"));
+        QTRY_COMPARE(rowTexts().size(), 3);
+        QCOMPARE(rowTexts().value(0), QStringLiteral("Second task with a much longer description that has to wrap")); // still above unpinned
+        shot(QStringLiteral("pinned.png"));
+    }
+
+    void hoverSwapsAgeForButtons()
+    {
+        QTRY_VERIFY(!rows().isEmpty());
+        TaskRow *row = rows().first();
+        auto *stack = row->findChild<QStackedWidget *>();
+        QEvent leave0(QEvent::Leave); // the test cursor may still sit over this row
+        QCoreApplication::sendEvent(row, &leave0);
+        QCOMPARE(stack->currentIndex(), 0);
+        QEnterEvent enter(QPointF(5, 5), QPointF(5, 5), QPointF(5, 5));
+        QCoreApplication::sendEvent(row, &enter);
+        QCOMPARE(stack->currentIndex(), 1);
+        QEvent leave(QEvent::Leave);
+        QCoreApplication::sendEvent(row, &leave);
+        QCOMPARE(stack->currentIndex(), 0);
+    }
+
+    void settingsWithoutKWinHidesChosenApps()
+    {
+        m_app->openSettings();
+        SettingsDialog *dlg = m_app->settingsDialog();
+        QVERIFY(dlg);
+        QRadioButton *chosen = nullptr;
+        for (auto *rb : dlg->findChildren<QRadioButton *>())
+            if (rb->text().startsWith(QStringLiteral("Only above")))
+                chosen = rb;
+        QVERIFY(chosen);
+        QVERIFY(chosen->isHidden());
+        bool explained = false;
+        for (auto *l : dlg->findChildren<QLabel *>())
+            explained |= l->text().contains(QStringLiteral("KWin script"));
+        QVERIFY(explained);
+        bool sharingExplained = false;
+        for (auto *l : dlg->findChildren<QLabel *>())
+            sharingExplained |= l->text().contains(QStringLiteral("share a single window"));
+        QVERIFY(sharingExplained);
+        const QString dir = qEnvironmentVariable("REMINDR_SHOTS");
+        if (!dir.isEmpty())
+            dlg->grab().save(dir + QStringLiteral("/settings.png"));
+        dlg->close();
+    }
+
+    void closeHidesWhenKeepRunning()
+    {
+        QVERIFY(m_app->settings()->closeKeepsRunning);
+        win()->close();
+        QTRY_VERIFY(!win()->isVisible());
+        m_app->toggleWindow();
+        QTRY_VERIFY(win()->isVisible());
+        m_app->toggleWindow();
+        QTRY_VERIFY(!win()->isVisible());
+        m_app->showWindow();
+        QTRY_VERIFY(win()->isVisible());
+    }
+
+    void darkAndLightAppearance()
+    {
+        m_app->settings()->appearance = Appearance::Dark;
+        m_app->settings()->commit();
+        m_app->applySettings();
+        QTRY_VERIFY(win()->palette().color(QPalette::Window).lightness() < 128); // palette change is delivered via the event loop
+        shot(QStringLiteral("dark.png"));
+        m_app->settings()->appearance = Appearance::Light;
+        m_app->settings()->commit();
+        m_app->applySettings();
+        QTRY_VERIFY(win()->palette().color(QPalette::Window).lightness() > 128);
+        shot(QStringLiteral("light.png"));
+    }
+
+    void launchAtLoginWritesAutostartEntry()
+    {
+        const QString file = m_home.filePath(QStringLiteral("config/autostart/local.remindr.tasks.desktop"));
+        QVERIFY(!QFile::exists(file));
+        m_app->setLaunchAtLogin(true);
+        QTRY_VERIFY(QFile::exists(file));
+        QVERIFY(m_app->settings()->launchAtLogin);
+        QFile f(file);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QByteArray content = f.readAll();
+        QVERIFY(content.contains("[Desktop Entry]"));
+        QVERIFY(content.contains("--autostart"));
+        m_app->setLaunchAtLogin(false);
+        QTRY_VERIFY(!QFile::exists(file));
+        QVERIFY(!m_app->settings()->launchAtLogin);
+    }
+
+    void exportsWritten()
+    {
+        const QString folder = m_app->settings()->effectiveExportFolder();
+        QFile md(folder + QStringLiteral("/Remindr.md"));
+        QVERIFY(md.open(QIODevice::ReadOnly));
+        const QString content = QString::fromUtf8(md.readAll());
+        QVERIFY(content.contains(QStringLiteral("- [ ] 📌 Second task")));
+        QVERIFY(content.contains(QStringLiteral("- [ ] Renamed")));
+        QVERIFY(QFile::exists(folder + QStringLiteral("/Remindr.docx")));
+    }
+
+    void cleanupTestCase()
+    {
+        delete m_app;
+    }
+};
+
+QTEST_MAIN(TestUi)
+#include "test_ui.moc"

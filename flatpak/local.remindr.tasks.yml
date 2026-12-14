@@ -1,0 +1,37 @@
+# Flatpak manifest for Remindr.
+# Build + install for the current user (no sudo):
+#   flatpak run org.flatpak.Builder --user --install --force-clean --install-deps-from=flathub \
+#       .flatpak-build flatpak/local.remindr.tasks.yml
+id: local.remindr.tasks
+runtime: org.kde.Platform
+runtime-version: '6.11'
+sdk: org.kde.Sdk
+command: remindr
+finish-args:
+  # Display
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  # No --share=network: Remindr never touches the network.
+  # Default folder for Remindr.md / Remindr.docx (other folders are granted through the file chooser portal).
+  - --filesystem=xdg-documents/Remindr:create
+  # Tray icon (StatusNotifierItem) in the Plasma system tray.
+  - --talk-name=org.kde.StatusNotifierWatcher
+  # Stay on top / screen-share exclusion / position restore: load Remindr's KWin script.
+  - --talk-name=org.kde.KWin
+  # Fallback for the global shortcut when the GlobalShortcuts portal isn't available.
+  - --talk-name=org.kde.kglobalaccel
+modules:
+  - name: remindr
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DBUILD_TESTING=OFF
+    sources:
+      - type: dir
+        path: ..
+        skip:
+          - build
+          - .flatpak-build
+          - .flatpak-builder
+          - repo
