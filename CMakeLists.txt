@@ -34,6 +34,7 @@ add_library(remindr_app STATIC
     src/mainwindow.cpp
     src/taskrow.cpp
     src/folderheader.cpp
+    src/colormenu.cpp
     src/settingsdialog.cpp
     src/kwinbridge.cpp
     src/x11above.cpp

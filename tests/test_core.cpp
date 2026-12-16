@@ -221,6 +221,31 @@ private Q_SLOTS:
         QCOMPARE(old.find(QStringLiteral("3"))->color, QStringLiteral("pink"));
     }
 
+    void folderColors()
+    {
+        TaskStore s;
+        const QString f = s.addFolder(QStringLiteral("Work"));
+        QSignalSpy spy(&s, &TaskStore::changed);
+        QVERIFY(s.setFolderColor(f, QStringLiteral("green")));
+        QVERIFY(!s.setFolderColor(f, QStringLiteral("green")));
+        QVERIFY(!s.setFolderColor(f, QStringLiteral("chartreuse")));
+        QVERIFY(!s.setFolderColor(QStringLiteral("nope"), QStringLiteral("red")));
+        QCOMPARE(spy.count(), 1);
+        QCOMPARE(s.findFolder(f)->color, QStringLiteral("green"));
+
+        TaskStore copy;
+        QVERIFY(copy.fromJson(s.toJson()));
+        QCOMPARE(copy.findFolder(f)->color, QStringLiteral("green"));
+        QVERIFY(s.setFolderColor(f, QString()));
+        QVERIFY(QJsonDocument::fromJson(s.toJson()).object().value(QStringLiteral("folders")).toArray().first().toObject().value(QStringLiteral("color")).isNull());
+
+        // Folders saved before folder colors, and unknown names, load without a color.
+        TaskStore old;
+        QVERIFY(old.fromJson(R"({"version":2,"folders":[{"id":"a","name":"A","collapsed":false},{"id":"b","name":"B","color":"mauve"}],"tasks":[]})"));
+        QVERIFY(old.findFolder(QStringLiteral("a"))->color.isEmpty());
+        QVERIFY(old.findFolder(QStringLiteral("b"))->color.isEmpty());
+    }
+
     void folders()
     {
         TaskStore s;

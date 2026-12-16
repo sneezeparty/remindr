@@ -17,6 +17,7 @@ struct Folder {
     QString id;
     QString name;
     bool collapsed = false;
+    QString color; // one of taskColorKeys(), or empty
     bool operator==(const Folder &o) const = default;
 };
 
@@ -88,6 +89,7 @@ public:
     bool renameFolder(const QString &id, const QString &name);
     bool deleteFolder(const QString &id);                      // its tasks move out of the folder; undoable
     bool setFolderCollapsed(const QString &id, bool collapsed);
+    bool setFolderColor(const QString &id, const QString &color); // empty clears; unknown names are rejected
     bool moveFolder(const QString &id, int delta);             // -1 = up, +1 = down
     bool setTaskFolder(const QString &taskId, const QString &folderId); // empty = out of any folder
 

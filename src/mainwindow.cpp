@@ -32,6 +32,36 @@
 
 namespace Remindr {
 
+namespace {
+// The indented area under a folder header. A colored folder draws a thin line of its color down the left.
+class FolderBody : public QWidget
+{
+public:
+    FolderBody(const QColor &color, QWidget *parent)
+        : QWidget(parent)
+        , m_color(color)
+    {
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        if (!m_color.isValid())
+            return;
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(Qt::NoPen);
+        QColor c = m_color;
+        c.setAlphaF(0.55);
+        p.setBrush(c);
+        p.drawRoundedRect(QRectF(5, 2, 2, height() - 6), 1, 1);
+    }
+
+private:
+    QColor m_color;
+};
+} // namespace
+
 MainWindow::MainWindow(App *app)
     : QWidget(nullptr, Qt::Window | Qt::FramelessWindowHint)
     , m_app(app)
@@ -362,13 +392,14 @@ void MainWindow::rebuild()
         connect(header, &FolderHeader::newFolderRequested, this, [this] {
             newFolder();
         });
+        connect(header, &FolderHeader::colorRequested, store, &TaskStore::setFolderColor);
         connect(header, &FolderHeader::renameCommitted, store, &TaskStore::renameFolder);
         connect(header, &FolderHeader::moveRequested, store, &TaskStore::moveFolder);
         connect(header, &FolderHeader::deleteRequested, m_app, &App::deleteFolder);
         m_listLayout->insertWidget(index++, header);
         m_items.append(header);
 
-        auto *body = new QWidget(m_list);
+        auto *body = new FolderBody(Theme::taskColor(f.color), m_list);
         body->setObjectName(QStringLiteral("FolderBody"));
         body->setProperty(FolderHeader::FolderIdProperty, f.id);
         auto *bl = new QVBoxLayout(body);

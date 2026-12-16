@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "folderheader.h"
 #include "theme.h"
+#include "colormenu.h"
 
 #include <QContextMenuEvent>
 #include <QHBoxLayout>
@@ -133,6 +134,12 @@ QMenu *FolderHeader::createContextMenu()
 {
     auto *menu = new QMenu(this);
     menu->setAttribute(Qt::WA_DeleteOnClose);
+    addColorSection(menu, m_folder.color, [this](const QString &color) {
+        emitLater([this, color] {
+            Q_EMIT colorRequested(m_folder.id, color);
+        });
+    });
+    menu->addSeparator();
     menu->addAction(QIcon::fromTheme(QStringLiteral("list-add")), tr("Add Task Here"), this, [this] {
         emitLater([this] {
             Q_EMIT addHereRequested(m_folder.id);
@@ -252,12 +259,22 @@ void FolderHeader::paintEvent(QPaintEvent *e)
         p.setPen(QPen(palette().color(QPalette::Highlight), 1.5));
         p.setBrush(fill);
     } else {
-        QColor fill = palette().color(QPalette::WindowText);
-        fill.setAlphaF(m_hover ? 0.10 : 0.05);
+        // A colored folder gets a tint of its color plus a stripe on the left, like a colored task.
+        const QColor tag = Theme::taskColor(m_folder.color);
+        QColor fill = tag.isValid() ? tag : palette().color(QPalette::WindowText);
+        if (tag.isValid())
+            fill.setAlphaF((Theme::isDark() ? 0.22 : 0.18) + (m_hover ? 0.08 : 0.0));
+        else
+            fill.setAlphaF(m_hover ? 0.10 : 0.05);
         p.setPen(hasFocus() ? QPen(palette().color(QPalette::Highlight), 1) : Qt::NoPen);
         p.setBrush(fill);
     }
     p.drawRoundedRect(r, 6, 6);
+    if (const QColor tag = Theme::taskColor(m_folder.color); tag.isValid() && !m_dropHighlight) {
+        p.setPen(Qt::NoPen);
+        p.setBrush(tag);
+        p.drawRoundedRect(QRectF(1.5, 4, 3, height() - 8), 1.5, 1.5);
+    }
     QFrame::paintEvent(e);
 }
 

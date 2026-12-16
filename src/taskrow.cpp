@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "taskrow.h"
+#include "colormenu.h"
 #include "theme.h"
 
 #include <QApplication>
@@ -35,26 +36,6 @@ static QToolButton *iconButton(const QString &tooltip, QWidget *parent)
     sp.setRetainSizeWhenHidden(true); // hover-only buttons must not reflow the text
     b->setSizePolicy(sp);
     return b;
-}
-
-// A filled circle; the current color gets a ring around it.
-static QIcon swatchIcon(const QColor &color, bool current, const QColor &ring, qreal dpr)
-{
-    const int size = 20;
-    QPixmap pm(QSize(size, size) * dpr);
-    pm.setDevicePixelRatio(dpr);
-    pm.fill(Qt::transparent);
-    QPainter p(&pm);
-    p.setRenderHint(QPainter::Antialiasing);
-    if (current) {
-        p.setPen(QPen(ring, 2));
-        p.setBrush(Qt::NoBrush);
-        p.drawEllipse(QRectF(1, 1, size - 2, size - 2));
-    }
-    p.setPen(Qt::NoPen);
-    p.setBrush(color);
-    p.drawEllipse(QRectF(4, 4, size - 8, size - 8));
-    return QIcon(pm);
 }
 
 TaskRow::TaskRow(const Task &task, QWidget *parent)
@@ -167,35 +148,7 @@ QMenu *TaskRow::createContextMenu()
         });
     };
 
-    auto *swatches = new QWidget(menu);
-    auto *sl = new QHBoxLayout(swatches);
-    sl->setContentsMargins(8, 4, 8, 4);
-    sl->setSpacing(2);
-    const QColor ring = palette().color(QPalette::Text);
-    for (const QString &key : taskColorKeys()) {
-        auto *b = new QToolButton(swatches);
-        b->setObjectName(QStringLiteral("swatch-") + key);
-        b->setAutoRaise(true);
-        b->setIconSize(QSize(20, 20));
-        b->setIcon(swatchIcon(Theme::taskColor(key), key == m_task.color, ring, devicePixelRatioF()));
-        const QString name = Theme::taskColorName(key);
-        b->setToolTip(name);
-        b->setAccessibleName(key == m_task.color ? tr("%1 (current color)").arg(name) : name);
-        b->setFocusPolicy(Qt::StrongFocus);
-        connect(b, &QToolButton::clicked, this, [request, key] {
-            request(key);
-        });
-        sl->addWidget(b);
-    }
-    auto *swatchAction = new QWidgetAction(menu);
-    swatchAction->setDefaultWidget(swatches);
-    menu->addSection(tr("Color"));
-    menu->addAction(swatchAction);
-    QAction *none = menu->addAction(QIcon::fromTheme(QStringLiteral("edit-clear")), tr("No Color"), this, [request] {
-        request(QString());
-    });
-    none->setObjectName(QStringLiteral("swatch-none"));
-    none->setEnabled(!m_task.color.isEmpty());
+    addColorSection(menu, m_task.color, request);
 
     menu->addSeparator();
     QMenu *move = menu->addMenu(QIcon::fromTheme(QStringLiteral("folder")), tr("Move to Folder"));

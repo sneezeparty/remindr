@@ -515,6 +515,21 @@ private Q_SLOTS:
         QTRY_VERIFY((header = win()->folderHeader(groceries)));
         QMenu *headerMenu = header->createContextMenu();
         QVERIFY(actionNamed(headerMenu, QStringLiteral("newFolder")));
+        // Folders take a color from the same swatches as tasks.
+        auto *swatch = headerMenu->findChild<QToolButton *>(QStringLiteral("swatch-teal"));
+        QVERIFY(swatch);
+        headerMenu->popup(header->mapToGlobal(QPoint(10, 10)));
+        QTest::qWait(30);
+        shot(QStringLiteral("folder-menu.png"), headerMenu);
+        swatch->click();
+        QTRY_COMPARE(store->findFolder(groceries)->color, QStringLiteral("teal"));
+        QTRY_VERIFY(win()->folderHeader(groceries) && win()->folderHeader(groceries)->isVisible());
+        QTRY_VERIFY(rowByText(QStringLiteral("Milk")));
+        shot(QStringLiteral("folder-colored.png"));
+        QTRY_VERIFY((header = win()->folderHeader(groceries)));
+        headerMenu = header->createContextMenu();
+        QAction *none = actionNamed(headerMenu, QStringLiteral("swatch-none"));
+        QVERIFY(none && none->isEnabled());
         delete headerMenu;
         menu = rightClick(input(), QPoint(10, 5));
         QVERIFY(menu);

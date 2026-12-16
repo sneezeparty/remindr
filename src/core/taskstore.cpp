@@ -302,6 +302,16 @@ bool TaskStore::setFolderCollapsed(const QString &id, bool collapsed)
     return true;
 }
 
+bool TaskStore::setFolderColor(const QString &id, const QString &color)
+{
+    const int i = folderIndex(id);
+    if (i < 0 || m_folders[i].color == color || (!color.isEmpty() && !taskColorKeys().contains(color)))
+        return false;
+    m_folders[i].color = color;
+    Q_EMIT changed();
+    return true;
+}
+
 bool TaskStore::moveFolder(const QString &id, int delta)
 {
     const int i = folderIndex(id);
@@ -393,6 +403,7 @@ QByteArray TaskStore::toJson() const
         o[QStringLiteral("id")] = f.id;
         o[QStringLiteral("name")] = f.name;
         o[QStringLiteral("collapsed")] = f.collapsed;
+        o[QStringLiteral("color")] = f.color.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(f.color);
         folders.append(o);
     }
     QJsonObject root;
@@ -421,6 +432,9 @@ bool TaskStore::fromJson(const QByteArray &json, QString *error)
         f.id = o.value(QStringLiteral("id")).toString();
         f.name = o.value(QStringLiteral("name")).toString().simplified();
         f.collapsed = o.value(QStringLiteral("collapsed")).toBool();
+        f.color = o.value(QStringLiteral("color")).toString();
+        if (!taskColorKeys().contains(f.color))
+            f.color.clear();
         if (f.id.isEmpty() || f.name.isEmpty() || folderIds.contains(f.id))
             continue;
         folderIds.insert(f.id);

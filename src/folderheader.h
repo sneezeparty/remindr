@@ -34,6 +34,7 @@ Q_SIGNALS:
     void toggleRequested(const QString &id);
     void addHereRequested(const QString &id);
     void newFolderRequested();
+    void colorRequested(const QString &id, const QString &color); // empty = no color
     void renameCommitted(const QString &id, const QString &name);
     void moveRequested(const QString &id, int delta);
     void deleteRequested(const QString &id);

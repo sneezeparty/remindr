@@ -28,7 +28,7 @@ To update, download the new release and install it the same way. To remove it: `
 | **Edit** | Double-click the task text or click the pencil. **Enter** saves, **Esc** cancels. |
 | **Pin** | The pin keeps a task at the top. Pinned tasks always stay above unpinned ones. |
 | **Color** | Right-click a task and pick one of 8 colors (red, orange, yellow, green, teal, blue, purple, pink). The task gets a tint and a stripe on its left. **No Color** removes it. The same menu also has Edit, Pin and Remove. Colors show only in the window, not in the saved files. |
-| **Folders** | Group tasks into collapsible folders. Type a name ending in a colon, like `Groceries:`, and press Enter to create a folder (or pick the existing one with that name); the tasks you type next go into it until you press Esc. You can also right-click anywhere in the window and choose **New Folder**, use the menu (Ctrl+Shift+N), or use a task's **Move to Folder → New Folder…**. Right-clicking also offers **New Task**; inside a folder, the task goes into that folder. Click a folder's header to expand or collapse it; Remindr remembers which are open. Move tasks by dragging them onto a folder (or out of it), or with **Move to Folder**. The **+** on a folder's header makes the input add new tasks into that folder until you press Esc. Right-click a folder to rename it (or press F2), move it up or down, or delete it. Deleting a folder moves its tasks out of it, and you can undo that. Tasks outside folders stay at the top. The header's count turns orange if a task in it has been open for 3 days or more. |
+| **Folders** | Group tasks into collapsible folders. Type a name ending in a colon, like `Groceries:`, and press Enter to create a folder (or pick the existing one with that name); the tasks you type next go into it until you press Esc. You can also right-click anywhere in the window and choose **New Folder**, use the menu (Ctrl+Shift+N), or use a task's **Move to Folder → New Folder…**. Right-clicking also offers **New Task**; inside a folder, the task goes into that folder. Click a folder's header to expand or collapse it; Remindr remembers which are open. Move tasks by dragging them onto a folder (or out of it), or with **Move to Folder**. The **+** on a folder's header makes the input add new tasks into that folder until you press Esc. Right-click a folder to give it one of the same 8 colors as tasks (its header is tinted, with a matching line down the left of its tasks), rename it (or press F2), move it up or down, or delete it. Deleting a folder moves its tasks out of it, and you can undo that. Tasks outside folders stay at the top. The header's count turns orange if a task in it has been open for 3 days or more. |
 | **Sort** | Settings → General → oldest first (default) or newest first. Applies within the pinned and unpinned groups. |
 | **Task age** | `3d` (default), the date and time added, or both. After **3 days** the label turns orange. |
 | **Appearance** | System, Light or Dark. *System* follows your KDE color scheme (or the freedesktop `color-scheme` portal setting on other desktops) and updates live. |
@@ -176,7 +176,7 @@ Markdown looks like:
 {
   "version": 2,
   "folders": [
-    { "id": "0b7d3c52-91e4-4f0e-8a5e-3c2f6d1e9b40", "name": "Work", "collapsed": false }
+    { "id": "0b7d3c52-91e4-4f0e-8a5e-3c2f6d1e9b40", "name": "Work", "collapsed": false, "color": "blue" }
   ],
   "tasks": [
     {
@@ -206,7 +206,7 @@ Markdown looks like:
 | `color` | string \| null | One of `red`, `orange`, `yellow`, `green`, `teal`, `blue`, `purple`, `pink`, or `null` for none. Missing or unknown values load as none. |
 | `status` | `"open"` \| `"completed"` \| `"removed"` | If missing, it's derived from the timestamps. |
 
-`folders` is in display order; each has an `id` (UUID), a `name` and `collapsed`. Version 1 files (no folders) load unchanged, and the loader also accepts a bare array of task objects. Completed and removed tasks are kept as history. Before each save, the previous file is copied to `tasks.json.bak`; if `tasks.json` is unreadable, Remindr loads the backup.
+`folders` is in display order; each has an `id` (UUID), a `name`, `collapsed`, and `color` (one of the task color names, or `null`). Version 1 files (no folders) load unchanged, and the loader also accepts a bare array of task objects. Completed and removed tasks are kept as history. Before each save, the previous file is copied to `tasks.json.bak`; if `tasks.json` is unreadable, Remindr loads the backup.
 
 ## Privacy
 
