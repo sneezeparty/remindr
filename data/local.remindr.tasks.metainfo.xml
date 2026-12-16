@@ -19,6 +19,11 @@
   <launchable type="desktop-id">local.remindr.tasks.desktop</launchable>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.2.0" date="2026-12-16">
+      <description>
+        <p>Group tasks into collapsible folders and give folders their own colors. Type a name ending in a colon, like "Groceries:", to make a folder. Right-click anywhere for New Task and New Folder.</p>
+      </description>
+    </release>
     <release version="1.1.0" date="2026-12-14">
       <description>
         <p>Right-click a task to give it one of 8 colors. The task text and checkbox now line up with the date on the right.</p>
